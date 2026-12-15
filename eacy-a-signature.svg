@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360">
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#b8eaff"/>
+      <stop offset="1" stop-color="#00baff"/>
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-30%" width="140%" height="160%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect width="1200" height="360" rx="24" fill="#07101f"/>
+  <path d="M90 265 Q280 310 510 254 T1080 245" fill="none" stroke="#00baff" stroke-width="7" stroke-linecap="round" opacity=".85"/>
+  <text x="95" y="225" fill="url(#ink)" font-family="cursive" font-style="italic" font-weight="bold" font-size="178" letter-spacing="-9" filter="url(#glow)">Eacy-A</text>
+  <path d="M910 90 l35 -54 34 54 55 -16 -30 51 -60 -7 -54 7 -27 -50z" fill="none" stroke="#00baff" stroke-width="7" stroke-linejoin="round"/>
+  <text x="920" y="320" fill="#eaf7ff" font-family="Arial,sans-serif" font-size="36" font-weight="700" letter-spacing="12">CODEMASTER</text>
+</svg>
