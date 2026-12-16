@@ -7,24 +7,33 @@ import { buildEnemy3D, BuiltEnemy } from '../engine/enemyBuilder';
 import { ArenaCollider, buildSurvivalArenaScene } from '../engine/levelBuilder';
 import { createProceduralTextures } from '../engine/proceduralTextures';
 import { buildWeapon3D, BuiltWeapon } from '../engine/weaponBuilder';
-import { EnemyRole, PlayerProgress, WeaponId } from '../types/game';
+import { ArenaMode, EnemyRole, PlayerProgress, WeaponId } from '../types/game';
 import { MultiplayerClient, NetEnemy, NetPlayer, ServerEvent } from '../utils/multiplayerClient';
 import { getShortWeaponName } from './MissionHUD';
-import { SurvivalControlsHandle, SurvivalHUD, SurvivalHudState } from './SurvivalHUD';
+import {
+  RadarBlip,
+  SurvivalControlsHandle,
+  SurvivalHUD,
+  SurvivalHudState,
+} from './SurvivalHUD';
 
 interface SurvivalArena3DProps {
   progress: PlayerProgress;
+  arenaMode: ArenaMode;
   isOnline: boolean;
   roomCode?: string;
   createNewRoom?: boolean;
+  quickMatch?: boolean;
   muted: boolean;
   onToggleMute: () => void;
+  onUpdateProgress: (next: PlayerProgress) => void;
   onSaveRewards: (roundReached: number, creditsEarned: number, xpEarned: number) => void;
   onExit: () => void;
 }
 
-interface SurvivalEnemyEntity {
+interface ArenaBotEntity {
   id: string;
+  name: string;
   role: EnemyRole;
   bossName?: string;
   built: BuiltEnemy;
@@ -33,17 +42,35 @@ interface SurvivalEnemyEntity {
   alive: boolean;
   x: number;
   z: number;
+  waypointX: number;
+  waypointZ: number;
+  walkPhase: number;
+  crouching: boolean;
   attackCooldown: number;
   hitFlash: number;
   muzzleFlashTimer: number;
+  respawnTimer: number;
+  isPvpBot: boolean;
 }
 
-interface RemoteAllyEntity {
+interface RemotePlayerEntity {
   id: string;
   data: NetPlayer;
   built: BuiltEnemy;
   targetPos: THREE.Vector3;
   targetYaw: number;
+  walkPhase: number;
+  hitFlash: number;
+}
+
+interface SupplyPickup {
+  id: string;
+  kind: 'medkit' | 'armor' | 'ammo';
+  x: number;
+  z: number;
+  active: boolean;
+  respawnTimer: number;
+  mesh: THREE.Mesh;
 }
 
 interface TracerBeam {
@@ -66,14 +93,34 @@ interface ExplosionVfx {
 }
 
 const ARENA_SPAWN_RING: [number, number][] = [
-  [-16, -24],
-  [16, -24],
-  [-22, -4],
-  [22, -4],
-  [-18, 18],
-  [18, 18],
+  [-18, -24],
+  [18, -24],
+  [-24, -4],
+  [24, -4],
+  [-20, 20],
+  [20, 20],
   [0, -26],
   [0, 24],
+];
+
+const PVP_BOT_NAMES = [
+  'GHOST-01',
+  'VIPER-02',
+  'KESTREL-03',
+  'SHADOW-04',
+  'REAPER-05',
+  'TITAN-06',
+  'FALCON-07',
+  'SPECTRE-08',
+];
+
+const SUPPLY_SPOTS: { kind: SupplyPickup['kind']; x: number; z: number }[] = [
+  { kind: 'medkit', x: -11, z: -11 },
+  { kind: 'armor', x: 11, z: -11 },
+  { kind: 'ammo', x: 0, z: 0 },
+  { kind: 'medkit', x: 12, z: 12 },
+  { kind: 'armor', x: -12, z: 12 },
+  { kind: 'ammo', x: 0, z: -18 },
 ];
 
 function resolveCylinderColliders(
@@ -108,11 +155,14 @@ function resolveCylinderColliders(
 
 export function SurvivalArena3D({
   progress,
+  arenaMode,
   isOnline,
   roomCode,
   createNewRoom,
+  quickMatch,
   muted,
   onToggleMute,
+  onUpdateProgress,
   onSaveRewards,
   onExit,
 }: SurvivalArena3DProps) {
@@ -120,11 +170,24 @@ export function SurvivalArena3D({
   const controlsRef = useRef<SurvivalControlsHandle | null>(null);
   const onSaveRewardsRef = useRef(onSaveRewards);
   onSaveRewardsRef.current = onSaveRewards;
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  const autoFireRef = useRef(progress.autoFire);
+  autoFireRef.current = progress.autoFire;
 
   const rpgTotals = computeEffectiveRpgTotals(progress.rpgClass, progress.rpgUpgrades);
   const rpgClassSpec = RPG_CLASSES[progress.rpgClass];
 
+  const initialBanner = isOnline
+    ? 'CONECTANDO A SALA ONLINE...'
+    : arenaMode === 'battle_royale'
+    ? 'BATTLE ROYALE — SOBREVIVE A LA ZONA'
+    : arenaMode === 'pvp'
+    ? 'DUELO PvP — ELIMINA A TUS RIVALES'
+    : 'RONDA 1 — ¡SOBREVIVE!';
+
   const [hud, setHud] = useState<SurvivalHudState>({
+    arenaMode,
     round: 1,
     waveStatus: 'combat',
     enemiesRemaining: 0,
@@ -138,6 +201,7 @@ export function SurvivalArena3D({
     reloadProgress: 0,
     isAds: false,
     isSprinting: false,
+    isCrouching: false,
     activeSlot: 'primary',
     weaponName: getShortWeaponName(progress.primaryWeapon),
     optic: progress.weaponConfigs[progress.primaryWeapon].optic,
@@ -148,12 +212,22 @@ export function SurvivalArena3D({
     skillActiveLeft: 0,
     damageFlash: 0,
     hitMarkerType: 'none',
-    alertMessage: isOnline ? 'CONECTANDO A SALA ONLINE...' : 'RONDA 1 — ¡SOBREVIVE!',
+    targetLocked: false,
+    alertMessage: initialBanner,
     activeBoss: null,
     roomCode: roomCode || null,
     connected: false,
-    allies: [],
-    projectedAllies: [],
+    connectedPlayers: [],
+    projectedEntities: [],
+    zoneRadius: 34,
+    zonePhase: 1,
+    outsideZone: false,
+    winnerName: null,
+    killFeed: [],
+    playerX: 0,
+    playerZ: 16,
+    playerYaw: 0,
+    radarBlips: [],
   });
 
   useEffect(() => {
@@ -173,7 +247,7 @@ export function SurvivalArena3D({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(
-      70,
+      72,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.08,
       240
@@ -183,6 +257,33 @@ export function SurvivalArena3D({
     const textures = createProceduralTextures();
     const arena = buildSurvivalArenaScene(scene, textures, !isCoarse);
 
+    // Battle Royale Shrinking Storm Barrier Visual
+    const zoneWallGeo = new THREE.CylinderGeometry(1, 1, 22, 48, 1, true);
+    const zoneWallMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.2,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const zoneWallMesh = new THREE.Mesh(zoneWallGeo, zoneWallMat);
+    zoneWallMesh.position.y = 11;
+    zoneWallMesh.visible = arenaMode === 'battle_royale';
+    scene.add(zoneWallMesh);
+
+    const zoneRingGeo = new THREE.RingGeometry(0.985, 1.0, 64);
+    zoneRingGeo.rotateX(-Math.PI / 2);
+    const zoneRingMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+    });
+    const zoneRingMesh = new THREE.Mesh(zoneRingGeo, zoneRingMat);
+    zoneRingMesh.position.y = 0.05;
+    zoneRingMesh.visible = arenaMode === 'battle_royale';
+    scene.add(zoneRingMesh);
+
     // Weapon slots state
     const weaponSlots: Record<'primary' | 'secondary' | 'rpg', WeaponId> = {
       primary: progress.primaryWeapon,
@@ -191,7 +292,10 @@ export function SurvivalArena3D({
     };
     const slotStats = {
       primary: computeWeaponStats(weaponSlots.primary, progress.weaponConfigs[weaponSlots.primary]),
-      secondary: computeWeaponStats(weaponSlots.secondary, progress.weaponConfigs[weaponSlots.secondary]),
+      secondary: computeWeaponStats(
+        weaponSlots.secondary,
+        progress.weaponConfigs[weaponSlots.secondary]
+      ),
       rpg: computeWeaponStats('rpg7', progress.weaponConfigs.rpg7),
     };
     const slotAmmo: Record<'primary' | 'secondary' | 'rpg', number> = {
@@ -226,20 +330,68 @@ export function SurvivalArena3D({
     };
     attachWeaponModel('primary');
 
+    // Supply Pickups for PvP & Battle Royale
+    const supplyPickups: SupplyPickup[] = [];
+    const pickupGeo = new THREE.BoxGeometry(0.55, 0.45, 0.55);
+    const pickupMats: Record<SupplyPickup['kind'], THREE.MeshStandardMaterial> = {
+      medkit: new THREE.MeshStandardMaterial({
+        color: 0x22c55e,
+        emissive: 0x16a34a,
+        emissiveIntensity: 0.55,
+      }),
+      armor: new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.55,
+      }),
+      ammo: new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.55,
+      }),
+    };
+
+    if (arenaMode === 'pvp' || arenaMode === 'battle_royale') {
+      SUPPLY_SPOTS.forEach((spot, i) => {
+        const mesh = new THREE.Mesh(pickupGeo, pickupMats[spot.kind]);
+        mesh.position.set(spot.x, 0.45, spot.z);
+        scene.add(mesh);
+        supplyPickups.push({
+          id: `sup_${i}`,
+          kind: spot.kind,
+          x: spot.x,
+          z: spot.z,
+          active: true,
+          respawnTimer: 0,
+          mesh,
+        });
+      });
+    }
+
     // Player movement & combat state
-    const playerPos = new THREE.Vector3(0, 1.68, 16);
+    const initialSpawn =
+      arenaMode === 'survival'
+        ? ([0, 16] as [number, number])
+        : ARENA_SPAWN_RING[Math.floor(Math.random() * ARENA_SPAWN_RING.length)];
+    const playerPos = new THREE.Vector3(initialSpawn[0], 1.68, initialSpawn[1]);
+    let eyeHeightCurrent = 1.68;
+    let jumpHeightOffset = 0;
     let velocityY = 0;
-    let yaw = 0;
+    let yaw = arenaMode === 'survival' ? 0 : Math.atan2(initialSpawn[0], initialSpawn[1]);
     let pitch = 0;
     let recoilPitch = 0;
     let recoilYaw = 0;
     let weaponKickZ = 0;
     let walkPhase = 0;
+    let slideTimer = 0;
+    let slideDirX = 0;
+    let slideDirZ = 0;
 
     let hp = rpgTotals.maxHp;
     let armor = rpgTotals.maxArmor;
     let isAds = false;
     let isSprinting = false;
+    let isCrouching = false;
     let isFiring = false;
     let isReloading = false;
     let reloadElapsed = 0;
@@ -252,18 +404,33 @@ export function SurvivalArena3D({
     let damageFlash = 0;
     let hitMarkerType: 'none' | 'normal' | 'headshot' | 'kill' = 'none';
     let hitMarkerTimer = 0;
+    let targetLocked = false;
     let muzzleFlashTimer = 0;
-    let alertMessage: string | null = isOnline ? 'CONECTANDO A SALA ONLINE...' : 'RONDA 1 — ¡SOBREVIVE!';
-    let alertTimer = 2.6;
+    let alertMessage: string | null = initialBanner;
+    let alertTimer = 3.0;
     let rewardsBankedCredits = 0;
     let rewardsBankedXp = 0;
+    let offlineRespawnTimer = 0;
 
     let round = 1;
     let waveStatus: 'combat' | 'intermission' | 'gameover' = 'combat';
     let offlineIntermissionTimer = 0;
+    let zoneRadius = 34;
+    let zonePhase = 1;
+    let offlineZoneShrinkTimer = 18;
+    let offlineStormTick = 0;
+    let winnerName: string | null = null;
+    const killFeed: string[] = [];
 
-    const enemies = new Map<string, SurvivalEnemyEntity>();
-    const shootableEnemyMeshes: THREE.Object3D[] = [];
+    const pushKillFeed = (line: string) => {
+      killFeed.unshift(line);
+      if (killFeed.length > 4) killFeed.length = 4;
+    };
+
+    const bots = new Map<string, ArenaBotEntity>();
+    const remotePlayers = new Map<string, RemotePlayerEntity>();
+    const playersRosterMap = new Map<string, NetPlayer>();
+    const shootableTargetMeshes: THREE.Object3D[] = [];
     const tracers: TracerBeam[] = [];
     const rockets: RocketProjectile[] = [];
     const explosions: ExplosionVfx[] = [];
@@ -273,35 +440,66 @@ export function SurvivalArena3D({
     const tracerMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
     const rocketGeo = new THREE.CylinderGeometry(0.055, 0.045, 0.42, 8);
     rocketGeo.rotateX(Math.PI / 2);
-    const rocketMat = new THREE.MeshStandardMaterial({ color: 0x3f4d36, emissive: 0xd97706, emissiveIntensity: 0.7 });
+    const rocketMat = new THREE.MeshStandardMaterial({
+      color: 0x3f4d36,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.7,
+    });
     const blastGeo = new THREE.SphereGeometry(1, 16, 12);
 
-    const rebuildEnemyShootables = () => {
-      shootableEnemyMeshes.length = 0;
-      for (const ent of enemies.values()) {
-        if (!ent.alive) continue;
-        ent.built.root.traverse((obj) => {
+    const isPvpLike = arenaMode === 'pvp' || arenaMode === 'battle_royale';
+
+    const rebuildShootableTargets = () => {
+      shootableTargetMeshes.length = 0;
+      for (const bot of bots.values()) {
+        if (!bot.alive) continue;
+        bot.built.root.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh && obj.userData?.enemyId) {
-            shootableEnemyMeshes.push(obj);
+            shootableTargetMeshes.push(obj);
           }
         });
       }
+      if (isPvpLike) {
+        for (const rp of remotePlayers.values()) {
+          if (!rp.data.alive) continue;
+          rp.built.root.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh && obj.userData?.enemyId) {
+              obj.userData.remotePlayerId = rp.id;
+              shootableTargetMeshes.push(obj);
+            }
+          });
+        }
+      }
     };
 
-    const spawnEnemyMesh = (
+    const spawnBot = (
       id: string,
+      name: string,
       role: EnemyRole,
       x: number,
       z: number,
       hpVal: number,
       maxHpVal: number,
+      isPvpBot: boolean,
       bossName?: string
     ) => {
-      const built = buildEnemy3D(id, role, textures, 'dockyard');
+      const built = buildEnemy3D(
+        id,
+        role,
+        textures,
+        isPvpBot ? 'desert_compound' : 'dockyard'
+      );
+      if (isPvpBot) {
+        built.hitMaterials.forEach((m) => {
+          m.color.setHex(0xdc2626);
+        });
+      }
       built.root.position.set(x, 0, z);
       scene.add(built.root);
-      enemies.set(id, {
+      const wp = ARENA_SPAWN_RING[Math.floor(Math.random() * ARENA_SPAWN_RING.length)];
+      bots.set(id, {
         id,
+        name,
         role,
         bossName,
         built,
@@ -310,23 +508,29 @@ export function SurvivalArena3D({
         alive: true,
         x,
         z,
+        waypointX: wp[0] + (Math.random() - 0.5) * 6,
+        waypointZ: wp[1] + (Math.random() - 0.5) * 6,
+        walkPhase: Math.random() * Math.PI * 2,
+        crouching: false,
         attackCooldown: 1.0 + Math.random() * 1.4,
         hitFlash: 0,
         muzzleFlashTimer: 0,
+        respawnTimer: 0,
+        isPvpBot,
       });
     };
 
-    const clearAllEnemies = () => {
-      for (const ent of enemies.values()) {
-        scene.remove(ent.built.root);
-        ent.built.dispose();
+    const clearAllBots = () => {
+      for (const bot of bots.values()) {
+        scene.remove(bot.built.root);
+        bot.built.dispose();
       }
-      enemies.clear();
-      shootableEnemyMeshes.length = 0;
+      bots.clear();
+      rebuildShootableTargets();
     };
 
-    const spawnOfflineWave = (waveRound: number) => {
-      clearAllEnemies();
+    const spawnOfflineSurvivalWave = (waveRound: number) => {
+      clearAllBots();
       const count = Math.min(18, 4 + waveRound * 2);
       const hpScale = 1 + (waveRound - 1) * 0.16;
 
@@ -341,19 +545,21 @@ export function SurvivalArena3D({
         const baseHp =
           role === 'commander' ? 280 : role === 'heavy' ? 175 : role === 'sniper' ? 105 : 115;
         const maxHpVal = Math.round(baseHp * hpScale);
-        spawnEnemyMesh(`off_${waveRound}_${i}`, role, ex, ez, maxHpVal, maxHpVal);
+        spawnBot(`off_${waveRound}_${i}`, `Hostil ${i + 1}`, role, ex, ez, maxHpVal, maxHpVal, false);
       }
 
       if (waveRound % 3 === 0) {
         const isTitan = waveRound >= 6;
         const bossHp = Math.round((isTitan ? 1250 : 800) * (1 + (waveRound - 3) * 0.18));
-        spawnEnemyMesh(
+        spawnBot(
           `off_${waveRound}_boss`,
+          isTitan ? `TITÁN RONDA ${waveRound}` : `JUGGERNAUT RONDA ${waveRound}`,
           isTitan ? 'boss_titan' : 'boss_juggernaut',
           0,
           -24,
           bossHp,
           bossHp,
+          false,
           isTitan ? `TITÁN RONDA ${waveRound}` : `JUGGERNAUT RONDA ${waveRound}`
         );
         audioSynth.playBossAlert();
@@ -365,23 +571,67 @@ export function SurvivalArena3D({
       }
 
       waveStatus = 'combat';
-      rebuildEnemyShootables();
+      rebuildShootableTargets();
+    };
+
+    const spawnPvpBots = (count: number) => {
+      clearAllBots();
+      for (let i = 0; i < count; i++) {
+        const pt = ARENA_SPAWN_RING[i % ARENA_SPAWN_RING.length];
+        const rx = pt[0] + (Math.random() - 0.5) * 4;
+        const rz = pt[1] + (Math.random() - 0.5) * 4;
+        const botHp = arenaMode === 'battle_royale' ? 135 : 120;
+        spawnBot(
+          `pvpbot_${i}`,
+          PVP_BOT_NAMES[i % PVP_BOT_NAMES.length],
+          i % 3 === 0 ? 'heavy' : 'assault',
+          rx,
+          rz,
+          botHp,
+          botHp,
+          true
+        );
+      }
+      rebuildShootableTargets();
     };
 
     // Online multiplayer state
-    const remoteAllies = new Map<string, RemoteAllyEntity>();
-    let myPlayerId = '';
+    let myPlayerId = 'local_self';
     let activeRoomCode: string | null = roomCode || null;
     let isConnected = false;
     const mpClient = isOnline ? new MultiplayerClient() : null;
 
-    const createAllyEntity = (p: NetPlayer): RemoteAllyEntity => {
+    if (isOnline) {
+      playersRosterMap.set(myPlayerId, {
+        id: myPlayerId,
+        name: progress.playerName,
+        rpgClass: progress.rpgClass,
+        weaponId: progress.primaryWeapon,
+        x: playerPos.x,
+        y: playerPos.y,
+        z: playerPos.z,
+        yaw,
+        crouching: false,
+        hp,
+        maxHp: rpgTotals.maxHp,
+        armor,
+        maxArmor: rpgTotals.maxArmor,
+        kills: 0,
+        deaths: 0,
+        score: 0,
+        alive: true,
+        respawnAt: 0,
+      });
+    }
+
+    const createRemoteEntity = (p: NetPlayer): RemotePlayerEntity => {
       const built = buildEnemy3D(p.id, 'assault', textures, 'citadel_rooftop');
-      // Tint ally armor cyan/blue so friends are instantly distinguishable from hostiles
+      const tint = isPvpLike ? 0xef4444 : 0x38bdf8;
       built.hitMaterials.forEach((m) => {
-        m.color.setHex(0x38bdf8);
+        m.color.setHex(tint);
       });
       built.root.position.set(p.x, 0, p.z);
+      built.root.visible = p.alive;
       scene.add(built.root);
       return {
         id: p.id,
@@ -389,64 +639,104 @@ export function SurvivalArena3D({
         built,
         targetPos: new THREE.Vector3(p.x, 0, p.z),
         targetYaw: p.yaw,
+        walkPhase: 0,
+        hitFlash: 0,
       };
     };
 
     const syncRemotePlayers = (list: NetPlayer[]) => {
+      playersRosterMap.clear();
       const seen = new Set<string>();
       for (const p of list) {
+        playersRosterMap.set(p.id, p);
         if (p.id === myPlayerId) {
-          // If server revived or healed us, apply upward/revive updates
-          if (p.alive && hp <= 0) {
+          if (isPvpLike) {
+            const wasDead = hp <= 0;
             hp = p.hp;
-          } else if (p.hp > hp) {
-            hp = p.hp;
-          }
-          if (p.armor > armor) {
             armor = p.armor;
+            kills = p.kills;
+            score = p.score;
+            if (wasDead && p.alive) {
+              playerPos.set(p.x, 1.68, p.z);
+              yaw = p.yaw;
+              alertMessage = '¡REAPARICIÓN EN COMBATE!';
+              alertTimer = 2.0;
+            }
+          } else {
+            if (p.alive && hp <= 0) {
+              hp = p.hp;
+            } else if (p.hp > hp) {
+              hp = p.hp;
+            }
+            if (p.armor > armor) {
+              armor = p.armor;
+            }
           }
           continue;
         }
         seen.add(p.id);
-        const existing = remoteAllies.get(p.id);
+        const existing = remotePlayers.get(p.id);
         if (existing) {
           existing.data = p;
           existing.targetPos.set(p.x, 0, p.z);
           existing.targetYaw = p.yaw;
           existing.built.root.visible = p.alive;
         } else {
-          remoteAllies.set(p.id, createAllyEntity(p));
+          remotePlayers.set(p.id, createRemoteEntity(p));
         }
       }
-      for (const [id, ally] of remoteAllies.entries()) {
+      for (const [id, rp] of remotePlayers.entries()) {
         if (!seen.has(id)) {
-          scene.remove(ally.built.root);
-          ally.built.dispose();
-          remoteAllies.delete(id);
+          scene.remove(rp.built.root);
+          rp.built.dispose();
+          remotePlayers.delete(id);
         }
       }
+
+      // In online PvP, keep 3 warmup bots only when waiting solo; remove them when human rivals join
+      if (isOnline && arenaMode === 'pvp') {
+        if (remotePlayers.size > 0 && bots.size > 0) {
+          clearAllBots();
+          alertMessage = '¡RIVAL HUMANO CONECTADO — PvP REAL!';
+          alertTimer = 2.8;
+        } else if (remotePlayers.size === 0 && bots.size === 0) {
+          spawnPvpBots(3);
+        }
+      }
+      rebuildShootableTargets();
     };
 
     const syncServerEnemies = (list: NetEnemy[]) => {
+      if (arenaMode !== 'survival') return;
       const incomingIds = new Set(list.map((e) => e.id));
-      for (const [id, ent] of enemies.entries()) {
+      for (const [id, ent] of bots.entries()) {
         if (!incomingIds.has(id)) {
           scene.remove(ent.built.root);
           ent.built.dispose();
-          enemies.delete(id);
+          bots.delete(id);
         }
       }
       for (const se of list) {
-        const existing = enemies.get(se.id);
+        const existing = bots.get(se.id);
         if (existing) {
           existing.hp = se.hp;
           existing.alive = se.alive;
           existing.built.root.visible = se.alive;
         } else if (se.alive) {
-          spawnEnemyMesh(se.id, se.role, se.x, se.z, se.hp, se.maxHp, se.bossName);
+          spawnBot(se.id, se.bossName || 'Hostil', se.role, se.x, se.z, se.hp, se.maxHp, false, se.bossName);
         }
       }
-      rebuildEnemyShootables();
+      rebuildShootableTargets();
+    };
+
+    const spawnTracer = (from: THREE.Vector3, to: THREE.Vector3) => {
+      const dist = Math.max(0.2, from.distanceTo(to));
+      const mesh = new THREE.Mesh(tracerGeo, tracerMat);
+      mesh.position.copy(from).lerp(to, 0.5);
+      mesh.scale.set(1, 1, dist);
+      mesh.lookAt(to);
+      scene.add(mesh);
+      tracers.push({ mesh, life: 0.075 });
     };
 
     if (mpClient) {
@@ -459,46 +749,119 @@ export function SurvivalArena3D({
           activeRoomCode = evt.room.code;
           round = evt.room.round;
           waveStatus = evt.room.waveStatus;
+          if (typeof evt.room.zoneRadius === 'number') zoneRadius = evt.room.zoneRadius;
+          if (typeof evt.room.zonePhase === 'number') zonePhase = evt.room.zonePhase;
+          if (evt.room.winnerName !== undefined) winnerName = evt.room.winnerName;
+          const me = evt.room.players.find((p) => p.id === myPlayerId);
+          if (me && isPvpLike) {
+            playerPos.set(me.x, 1.68, me.z);
+            yaw = me.yaw;
+          }
           syncRemotePlayers(evt.room.players);
           syncServerEnemies(evt.room.enemies);
-          alertMessage = `SALA ${evt.room.code} CONECTADA · RONDA ${round}`;
-          alertTimer = 2.8;
+          alertMessage =
+            arenaMode === 'battle_royale'
+              ? `SALA BR ${evt.room.code} CONECTADA (${evt.room.players.length} EN SALA)`
+              : arenaMode === 'pvp'
+              ? `SALA PvP ${evt.room.code} CONECTADA (${evt.room.players.length} EN SALA)`
+              : `SALA ${evt.room.code} CONECTADA · RONDA ${round}`;
+          alertTimer = 3.0;
         } else if (evt.type === 'room_sync') {
           const prevRound = round;
+          const prevZonePhase = zonePhase;
           round = evt.room.round;
           waveStatus = evt.room.waveStatus;
+          if (typeof evt.room.zoneRadius === 'number') zoneRadius = evt.room.zoneRadius;
+          if (typeof evt.room.zonePhase === 'number') zonePhase = evt.room.zonePhase;
+          if (evt.room.winnerName !== undefined) winnerName = evt.room.winnerName;
+
+          const meBefore = playersRosterMap.get(myPlayerId);
           syncRemotePlayers(evt.room.players);
           syncServerEnemies(evt.room.enemies);
-          if (round > prevRound) {
+
+          if (arenaMode === 'battle_royale' && zonePhase > prevZonePhase) {
+            alertMessage = `¡LA ZONA SEGURA SE CIERRA! FASE ${zonePhase}`;
+            alertTimer = 2.6;
+          }
+          if (meBefore && hp < meBefore.hp) {
+            damageFlash = 0.65;
+          }
+          if (arenaMode === 'survival' && round > prevRound) {
             onSaveRewardsRef.current(round, 90, 75);
             matchCredits += 90;
             alertMessage =
               round % 3 === 0 ? `¡RONDA ${round} — JEFE ACTIVO!` : `¡RONDA ${round} INICIADA!`;
             alertTimer = 3.0;
             if (round % 3 === 0) audioSynth.playBossAlert();
-          } else if (waveStatus === 'intermission') {
+          } else if (arenaMode === 'survival' && waveStatus === 'intermission') {
             alertMessage = '¡RONDA DESPEJADA! REABASTECIENDO...';
             alertTimer = 2.5;
           }
         } else if (evt.type === 'player_moved') {
-          const ally = remoteAllies.get(evt.playerId);
-          if (ally) {
-            ally.targetPos.set(evt.x, 0, evt.z);
-            ally.targetYaw = evt.yaw;
-            ally.data.hp = evt.hp;
-            ally.data.armor = evt.armor;
-            ally.data.alive = evt.alive;
-            ally.built.root.visible = evt.alive;
+          const existingRoster = playersRosterMap.get(evt.playerId);
+          if (existingRoster) {
+            existingRoster.x = evt.x;
+            existingRoster.y = evt.y;
+            existingRoster.z = evt.z;
+            existingRoster.yaw = evt.yaw;
+            existingRoster.crouching = evt.crouching;
+            existingRoster.hp = evt.hp;
+            existingRoster.armor = evt.armor;
+            existingRoster.alive = evt.alive;
+            existingRoster.weaponId = evt.weaponId;
+          }
+          const rp = remotePlayers.get(evt.playerId);
+          if (rp) {
+            rp.targetPos.set(evt.x, 0, evt.z);
+            rp.targetYaw = evt.yaw;
+            rp.data.crouching = evt.crouching;
+            rp.data.hp = evt.hp;
+            rp.data.armor = evt.armor;
+            rp.data.alive = evt.alive;
+            rp.built.root.visible = evt.alive;
+          }
+        } else if (evt.type === 'ar_damage_event') {
+          syncRemotePlayers(evt.players);
+          if (evt.winnerName !== undefined) winnerName = evt.winnerName;
+          if (evt.waveStatus) waveStatus = evt.waveStatus;
+
+          if (evt.targetId === myPlayerId) {
+            damageFlash = 0.92;
+            audioSynth.playPlayerHit();
+            if (evt.eliminated) {
+              pushKillFeed(`${evt.attackerName} → Tú`);
+              alertMessage =
+                arenaMode === 'battle_royale'
+                  ? `¡ELIMINADO POR ${evt.attackerName}!`
+                  : `¡ABATIDO POR ${evt.attackerName}! REAPARECIENDO...`;
+              alertTimer = 3.2;
+              if (arenaMode === 'battle_royale') {
+                waveStatus = 'gameover';
+              }
+            }
+          } else if (evt.eliminated) {
+            pushKillFeed(`${evt.attackerName} → ${evt.targetName}`);
+            if (evt.attackerId === myPlayerId) {
+              matchCredits += 90;
+              rewardsBankedCredits += 35;
+              rewardsBankedXp += 45;
+              onSaveRewardsRef.current(round, 35, 45);
+              hitMarkerType = 'kill';
+              hitMarkerTimer = 0.2;
+              audioSynth.playHitConfirm(true, true);
+              alertMessage = `¡BAJA CONFIRMADA: ${evt.targetName}!`;
+              alertTimer = 2.0;
+            }
           }
         } else if (evt.type === 'enemy_damaged') {
-          const ent = enemies.get(evt.enemyId);
+          const ent = bots.get(evt.enemyId);
           if (ent) {
             ent.hp = evt.hp;
             ent.alive = evt.alive;
             ent.hitFlash = 0.14;
             if (!evt.alive) {
               ent.built.root.visible = false;
-              rebuildEnemyShootables();
+              rebuildShootableTargets();
             }
           }
         } else if (evt.type === 'remote_shot' && evt.origin && evt.target) {
@@ -508,7 +871,7 @@ export function SurvivalArena3D({
         } else if (evt.type === 'skill_triggered') {
           syncRemotePlayers(evt.players);
           audioSynth.playSkillSound();
-          alertMessage = `${evt.playerName} activó habilidad de equipo`;
+          alertMessage = `${evt.playerName} activó ${evt.skill === 'heal' ? 'Pulso Médico' : 'Escudo'}`;
           alertTimer = 2.2;
         } else if (evt.type === 'error') {
           alertMessage = evt.message;
@@ -517,9 +880,10 @@ export function SurvivalArena3D({
       });
 
       mpClient.connect(progress.serverUrl, {
-        mode: 'survival',
+        mode: arenaMode,
         roomCode,
         createNew: createNewRoom,
+        quickMatch,
         playerName: progress.playerName,
         rpgClass: progress.rpgClass,
         weaponId: progress.primaryWeapon,
@@ -527,18 +891,65 @@ export function SurvivalArena3D({
         maxArmor: rpgTotals.maxArmor,
       });
     } else {
-      spawnOfflineWave(1);
+      if (arenaMode === 'survival') {
+        spawnOfflineSurvivalWave(1);
+      } else if (arenaMode === 'pvp') {
+        spawnPvpBots(5);
+      } else {
+        spawnPvpBots(8);
+      }
     }
 
-    // Visual VFX helpers
-    const spawnTracer = (from: THREE.Vector3, to: THREE.Vector3) => {
-      const dist = Math.max(0.2, from.distanceTo(to));
-      const mesh = new THREE.Mesh(tracerGeo, tracerMat);
-      mesh.position.copy(from).lerp(to, 0.5);
-      mesh.scale.set(1, 1, dist);
-      mesh.lookAt(to);
-      scene.add(mesh);
-      tracers.push({ mesh, life: 0.075 });
+    const applyBotDamage = (bot: ArenaBotEntity, dmg: number, isHead: boolean) => {
+      if (!bot.alive) return;
+      bot.hitFlash = 0.14;
+      hitMarkerTimer = 0.15;
+
+      if (mpClient && arenaMode === 'survival') {
+        bot.hp = Math.max(0, bot.hp - dmg);
+        mpClient.send({ type: 'enemy_hit', enemyId: bot.id, damage: dmg });
+        if (bot.hp <= 0) {
+          bot.alive = false;
+          bot.built.root.visible = false;
+          kills += 1;
+          score += bot.role.startsWith('boss_') ? 1500 : 120;
+          matchCredits += bot.role.startsWith('boss_') ? 220 : 28;
+          rewardsBankedCredits += bot.role.startsWith('boss_') ? 120 : 14;
+          rewardsBankedXp += bot.role.startsWith('boss_') ? 160 : 18;
+          hitMarkerType = 'kill';
+          audioSynth.playHitConfirm(true, true);
+          pushKillFeed(`Tú → ${bot.name}`);
+          rebuildShootableTargets();
+        } else {
+          hitMarkerType = isHead ? 'headshot' : 'normal';
+          audioSynth.playHitConfirm(isHead, false);
+        }
+      } else {
+        bot.hp = Math.max(0, bot.hp - dmg);
+        if (bot.hp <= 0) {
+          bot.alive = false;
+          if (arenaMode === 'pvp') {
+            bot.built.root.visible = false;
+            bot.respawnTimer = 3.2;
+          } else {
+            scene.remove(bot.built.root);
+            bot.built.dispose();
+          }
+          kills += 1;
+          const pts = bot.role.startsWith('boss_') ? 1500 : bot.isPvpBot ? 250 : 120;
+          score += pts;
+          matchCredits += bot.role.startsWith('boss_') ? 220 : 45;
+          rewardsBankedCredits += bot.role.startsWith('boss_') ? 120 : 24;
+          rewardsBankedXp += bot.role.startsWith('boss_') ? 160 : 30;
+          hitMarkerType = 'kill';
+          audioSynth.playHitConfirm(true, true);
+          pushKillFeed(`Tú → ${bot.name}`);
+          rebuildShootableTargets();
+        } else {
+          hitMarkerType = isHead ? 'headshot' : 'normal';
+          audioSynth.playHitConfirm(isHead, false);
+        }
+      }
     };
 
     const spawnExplosion = (center: THREE.Vector3, radius: number, damage: number) => {
@@ -556,59 +967,30 @@ export function SurvivalArena3D({
       explosions.push({ mesh, light, age: 0 });
       audioSynth.playExplosion();
 
-      for (const ent of enemies.values()) {
-        if (!ent.alive) continue;
-        const pos = new THREE.Vector3(ent.x, 1.0, ent.z);
+      for (const bot of bots.values()) {
+        if (!bot.alive) continue;
+        const pos = new THREE.Vector3(bot.x, 1.0, bot.z);
         const d = pos.distanceTo(center);
         if (d <= radius) {
           const finalDmg = Math.round(damage * Math.max(0.45, 1 - d / radius));
-          applyEnemyDamage(ent, finalDmg, false);
+          applyBotDamage(bot, finalDmg, false);
         }
       }
-    };
 
-    const applyEnemyDamage = (ent: SurvivalEnemyEntity, dmg: number, isHead: boolean) => {
-      if (!ent.alive) return;
-      ent.hitFlash = 0.14;
-      hitMarkerTimer = 0.14;
-
-      if (mpClient) {
-        ent.hp = Math.max(0, ent.hp - dmg);
-        mpClient.send({ type: 'enemy_hit', enemyId: ent.id, damage: dmg });
-        if (ent.hp <= 0) {
-          ent.alive = false;
-          ent.built.root.visible = false;
-          kills += 1;
-          const pts = ent.role.startsWith('boss_') ? 1500 : 120;
-          score += pts;
-          matchCredits += ent.role.startsWith('boss_') ? 220 : 28;
-          rewardsBankedCredits += ent.role.startsWith('boss_') ? 120 : 14;
-          rewardsBankedXp += ent.role.startsWith('boss_') ? 160 : 18;
-          hitMarkerType = 'kill';
-          audioSynth.playHitConfirm(true);
-          rebuildEnemyShootables();
-        } else {
-          hitMarkerType = isHead ? 'headshot' : 'normal';
-          audioSynth.playHitConfirm(isHead);
-        }
-      } else {
-        ent.hp = Math.max(0, ent.hp - dmg);
-        if (ent.hp <= 0) {
-          ent.alive = false;
-          scene.remove(ent.built.root);
-          ent.built.dispose();
-          kills += 1;
-          const pts = ent.role.startsWith('boss_') ? 1500 : 120;
-          score += pts;
-          matchCredits += ent.role.startsWith('boss_') ? 220 : 28;
-          rewardsBankedCredits += ent.role.startsWith('boss_') ? 120 : 14;
-          rewardsBankedXp += ent.role.startsWith('boss_') ? 160 : 18;
-          hitMarkerType = 'kill';
-          audioSynth.playHitConfirm(true);
-          rebuildEnemyShootables();
-        } else {
-          hitMarkerType = isHead ? 'headshot' : 'normal';
-          audioSynth.playHitConfirm(isHead);
+      if (mpClient && isPvpLike) {
+        for (const rp of remotePlayers.values()) {
+          if (!rp.data.alive) continue;
+          const d = rp.built.root.position.clone().setY(1.0).distanceTo(center);
+          if (d <= radius) {
+            const finalDmg = Math.round(damage * Math.max(0.45, 1 - d / radius));
+            mpClient.send({
+              type: 'pvp_hit',
+              targetId: rp.id,
+              damage: finalDmg,
+              isHeadshot: false,
+              armorPen: 1.4,
+            });
+          }
         }
       }
     };
@@ -627,9 +1009,10 @@ export function SurvivalArena3D({
       slotAmmo[activeSlot] -= 1;
       fireCooldown = 60 / stats.fireRateRpm;
       muzzleFlashTimer = 0.055;
-      weaponKickZ = 0.055;
-      recoilPitch += stats.recoilKick * 0.011;
-      recoilYaw += (Math.random() - 0.5) * stats.recoilKick * 0.008;
+      weaponKickZ = 0.05;
+      // Capped vertical recoil so full-auto spray never climbs into the sky
+      recoilPitch = Math.min(0.085, recoilPitch + stats.recoilKick * 0.008);
+      recoilYaw += (Math.random() - 0.5) * stats.recoilKick * 0.006;
 
       const wId = weaponSlots[activeSlot];
       audioSynth.playGunshot(wId, stats.suppressed);
@@ -665,12 +1048,17 @@ export function SurvivalArena3D({
         return;
       }
 
-      const spreadRad = THREE.MathUtils.degToRad(isAds ? stats.adsSpreadDeg : stats.spreadDeg);
-      const targets = [...shootableEnemyMeshes, ...arena.shootableWorldMeshes];
+      const crouchSpreadMult = isCrouching ? 0.72 : 1;
+      const spreadRad = THREE.MathUtils.degToRad(
+        (isAds ? stats.adsSpreadDeg : stats.spreadDeg) * crouchSpreadMult
+      );
+      const targets = [...shootableTargetMeshes, ...arena.shootableWorldMeshes];
 
       for (let p = 0; p < stats.pellets; p++) {
-        const sx = (Math.random() - 0.5) * spreadRad;
-        const sy = (Math.random() - 0.5) * spreadRad;
+        // First pellet / single shot stays tightly centered on reticle when ADS
+        const jitterScale = p === 0 && isAds ? 0.35 : 1;
+        const sx = (Math.random() - 0.5) * spreadRad * jitterScale;
+        const sy = (Math.random() - 0.5) * spreadRad * jitterScale;
         const rayDir = new THREE.Vector3(sx, sy, -1).normalize().applyQuaternion(camera.quaternion);
         raycaster.set(camera.position, rayDir);
         const hits = raycaster.intersectObjects(targets, false);
@@ -687,13 +1075,32 @@ export function SurvivalArena3D({
               });
             }
           }
+
+          const hitRemoteId = hit.object.userData?.remotePlayerId as string | undefined;
           const hitEnemyId = hit.object.userData?.enemyId as string | undefined;
-          if (hitEnemyId) {
-            const ent = enemies.get(hitEnemyId);
-            if (ent && ent.alive) {
-              const isHead = hit.object.userData?.hitbox === 'head';
+          const isHead = hit.object.userData?.hitbox === 'head';
+
+          if (hitRemoteId && isPvpLike && mpClient) {
+            const rp = remotePlayers.get(hitRemoteId);
+            if (rp && rp.data.alive) {
+              const finalDmg = Math.round(stats.damage * dmgMult);
+              rp.hitFlash = 0.14;
+              hitMarkerTimer = 0.15;
+              hitMarkerType = isHead ? 'headshot' : 'normal';
+              audioSynth.playHitConfirm(isHead, false);
+              mpClient.send({
+                type: 'pvp_hit',
+                targetId: hitRemoteId,
+                damage: finalDmg,
+                isHeadshot: isHead,
+                armorPen: stats.armorPenetration,
+              });
+            }
+          } else if (hitEnemyId) {
+            const bot = bots.get(hitEnemyId);
+            if (bot && bot.alive) {
               const finalDmg = Math.round(stats.damage * dmgMult * (isHead ? 1.85 : 1));
-              applyEnemyDamage(ent, finalDmg, isHead);
+              applyBotDamage(bot, finalDmg, isHead);
             }
           }
         } else if (p === 0) {
@@ -722,14 +1129,34 @@ export function SurvivalArena3D({
       pitch = Math.max(-0.92, Math.min(0.95, pitch - dy * sens));
     };
 
+    const triggerJump = () => {
+      if (jumpHeightOffset <= 0.02 && hp > 0 && waveStatus !== 'gameover') {
+        isCrouching = false;
+        velocityY = 5.8;
+      }
+    };
+
+    const toggleCrouch = () => {
+      if (hp <= 0 || waveStatus === 'gameover') return;
+      isCrouching = !isCrouching;
+      if (isCrouching && isSprinting) {
+        // CoD tactical slide boost!
+        slideTimer = 0.38;
+        slideDirX = -Math.sin(yaw);
+        slideDirZ = -Math.cos(yaw);
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       keys.add(e.code);
       if (e.code === 'KeyR' && !isReloading) {
         isReloading = true;
         reloadElapsed = 0;
         audioSynth.playReloadStart();
-      } else if (e.code === 'Space' && playerPos.y <= 1.7) {
-        velocityY = 5.4;
+      } else if (e.code === 'Space') {
+        triggerJump();
+      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
+        toggleCrouch();
       } else if (e.code === 'Digit1') {
         controlsRef.current?.switchSlot('primary');
       } else if (e.code === 'Digit2') {
@@ -773,7 +1200,10 @@ export function SurvivalArena3D({
       },
       setSprint: (val) => {
         isSprinting = val;
+        if (val) isCrouching = false;
       },
+      triggerJump,
+      toggleCrouch,
       applyLookDelta,
       setFiring: (val) => {
         isFiring = val;
@@ -802,7 +1232,7 @@ export function SurvivalArena3D({
 
         if (progress.rpgClass === 'medico') {
           hp = Math.min(rpgTotals.maxHp, hp + 65);
-          alertMessage = 'PULSO MÉDICO: +65 SALUD AL ESCUADRÓN';
+          alertMessage = 'PULSO MÉDICO: +65 SALUD';
           alertTimer = 2.4;
           mpClient?.send({ type: 'team_skill', skill: 'heal' });
         } else if (progress.rpgClass === 'titan') {
@@ -829,12 +1259,14 @@ export function SurvivalArena3D({
         if (item === 'medkit' && matchCredits >= 80) {
           matchCredits -= 80;
           hp = Math.min(rpgTotals.maxHp, hp + 75);
+          mpClient?.send({ type: 'pickup_supply', kind: 'medkit' });
           audioSynth.playReloadEnd();
           return true;
         }
         if (item === 'armor' && matchCredits >= 90) {
           matchCredits -= 90;
           armor = Math.min(rpgTotals.maxArmor, armor + 80);
+          mpClient?.send({ type: 'pickup_supply', kind: 'armor' });
           audioSynth.playReloadEnd();
           return true;
         }
@@ -856,16 +1288,32 @@ export function SurvivalArena3D({
         score = 0;
         matchCredits = 180;
         waveStatus = 'combat';
-        playerPos.set(0, 1.68, 16);
+        winnerName = null;
+        zoneRadius = 34;
+        zonePhase = 1;
+        offlineZoneShrinkTimer = 18;
+        killFeed.length = 0;
+        const sp =
+          arenaMode === 'survival'
+            ? ([0, 16] as [number, number])
+            : ARENA_SPAWN_RING[Math.floor(Math.random() * ARENA_SPAWN_RING.length)];
+        playerPos.set(sp[0], 1.68, sp[1]);
         slotAmmo.primary = slotStats.primary.magSize;
         slotAmmo.secondary = slotStats.secondary.magSize;
         slotAmmo.rpg = slotStats.rpg.magSize;
         if (mpClient) {
           mpClient.send({ type: 'restart_survival' });
-        } else {
+        } else if (arenaMode === 'survival') {
           round = 1;
-          spawnOfflineWave(1);
+          spawnOfflineSurvivalWave(1);
+        } else if (arenaMode === 'pvp') {
+          spawnPvpBots(5);
+        } else {
+          spawnPvpBots(8);
         }
+      },
+      setAutoFire: (enabled) => {
+        autoFireRef.current = enabled;
       },
     };
 
@@ -894,7 +1342,27 @@ export function SurvivalArena3D({
 
       arena.update(elapsed);
 
-      // Movement
+      // Update Battle Royale safe zone visual
+      if (arenaMode === 'battle_royale') {
+        zoneWallMesh.scale.set(zoneRadius, 1, zoneRadius);
+        zoneRingMesh.scale.setScalar(zoneRadius);
+        zoneRingMat.opacity = 0.55 + Math.sin(elapsed * 3) * 0.2;
+      }
+
+      // Offline Respawn (PvP)
+      if (!isOnline && arenaMode === 'pvp' && hp <= 0) {
+        offlineRespawnTimer -= dt;
+        if (offlineRespawnTimer <= 0) {
+          const sp = ARENA_SPAWN_RING[Math.floor(Math.random() * ARENA_SPAWN_RING.length)];
+          playerPos.set(sp[0], 1.68, sp[1]);
+          hp = rpgTotals.maxHp;
+          armor = rpgTotals.maxArmor;
+          alertMessage = '¡REAPARICIÓN EN COMBATE!';
+          alertTimer = 1.8;
+        }
+      }
+
+      // Movement + Slide + Jump + Crouch
       if (hp > 0 && waveStatus !== 'gameover') {
         let forward = stickMove.y;
         let strafe = stickMove.x;
@@ -903,71 +1371,208 @@ export function SurvivalArena3D({
         if (keys.has('KeyD') || keys.has('ArrowRight')) strafe += 1;
         if (keys.has('KeyA') || keys.has('ArrowLeft')) strafe -= 1;
 
-        const sprinting = (isSprinting || keys.has('ShiftLeft')) && forward > 0.2;
-        const mag = Math.hypot(forward, strafe);
-        if (mag > 0.05) {
-          const nf = forward / Math.max(1, mag);
-          const ns = strafe / Math.max(1, mag);
-          const speed = (sprinting ? 8.1 : 5.4) * rpgTotals.speedMult * (isAds ? 0.65 : 1);
-          const sinY = Math.sin(yaw);
-          const cosY = Math.cos(yaw);
-          const dx = (-sinY * nf + cosY * ns) * speed * dt;
-          const dz = (-cosY * nf - sinY * ns) * speed * dt;
-
-          const resolved = resolveCylinderColliders(
-            playerPos.x + dx,
-            playerPos.z + dz,
+        const sprinting = (isSprinting || keys.has('ShiftLeft')) && forward > 0.2 && !isCrouching;
+        if (slideTimer > 0) {
+          slideTimer -= dt;
+          const res = resolveCylinderColliders(
+            playerPos.x + slideDirX * 11.2 * dt,
+            playerPos.z + slideDirZ * 11.2 * dt,
             0.55,
             arena.colliders,
             arena.bounds
           );
-          playerPos.x = resolved.x;
-          playerPos.z = resolved.z;
+          playerPos.x = res.x;
+          playerPos.z = res.z;
+        } else {
+          const mag = Math.hypot(forward, strafe);
+          if (mag > 0.05) {
+            const nf = forward / Math.max(1, mag);
+            const ns = strafe / Math.max(1, mag);
+            const speed =
+              (sprinting ? 8.4 : isCrouching ? 3.8 : 5.6) *
+              rpgTotals.speedMult *
+              (isAds ? 0.68 : 1);
+            const sinY = Math.sin(yaw);
+            const cosY = Math.cos(yaw);
+            const dx = (-sinY * nf + cosY * ns) * speed * dt;
+            const dz = (-cosY * nf - sinY * ns) * speed * dt;
 
-          walkPhase += dt * (sprinting ? 14 : 9.5);
-          stepAccum += dt * (sprinting ? 1.5 : 1.0);
-          if (stepAccum > 0.42) {
-            stepAccum = 0;
-            audioSynth.playFootstep();
+            const resolved = resolveCylinderColliders(
+              playerPos.x + dx,
+              playerPos.z + dz,
+              0.55,
+              arena.colliders,
+              arena.bounds
+            );
+            playerPos.x = resolved.x;
+            playerPos.z = resolved.z;
+
+            walkPhase += dt * (sprinting ? 14 : 9.5);
+            stepAccum += dt * (sprinting ? 1.5 : 1.0);
+            if (stepAccum > 0.42 && jumpHeightOffset < 0.05) {
+              stepAccum = 0;
+              audioSynth.playFootstep();
+            }
           }
         }
 
         // Jump physics
-        if (playerPos.y > 1.68 || velocityY !== 0) {
+        if (jumpHeightOffset > 0 || velocityY !== 0) {
           velocityY -= 16 * dt;
-          playerPos.y += velocityY * dt;
-          if (playerPos.y <= 1.68) {
-            playerPos.y = 1.68;
+          jumpHeightOffset += velocityY * dt;
+          if (jumpHeightOffset <= 0) {
+            jumpHeightOffset = 0;
             velocityY = 0;
           }
         }
       }
 
+      const targetStandY = isCrouching ? 1.12 : 1.68;
+      eyeHeightCurrent = THREE.MathUtils.lerp(eyeHeightCurrent, targetStandY, Math.min(1, dt * 12));
+      playerPos.y = eyeHeightCurrent + jumpHeightOffset;
+
+      // Supply pickups rotation + collection
+      for (const sup of supplyPickups) {
+        if (!sup.active) {
+          sup.respawnTimer -= dt;
+          if (sup.respawnTimer <= 0) {
+            sup.active = true;
+            sup.mesh.visible = true;
+          }
+          continue;
+        }
+        sup.mesh.rotation.y += dt * 1.8;
+        sup.mesh.position.y = 0.45 + Math.sin(elapsed * 3.2) * 0.12;
+        if (hp > 0 && Math.hypot(playerPos.x - sup.x, playerPos.z - sup.z) < 1.85) {
+          sup.active = false;
+          sup.mesh.visible = false;
+          sup.respawnTimer = 15;
+          audioSynth.playReloadEnd();
+          if (sup.kind === 'medkit') {
+            hp = Math.min(rpgTotals.maxHp, hp + 55);
+            alertMessage = '+55 VIDA RECOGIDA';
+            mpClient?.send({ type: 'pickup_supply', kind: 'medkit' });
+          } else if (sup.kind === 'armor') {
+            armor = Math.min(rpgTotals.maxArmor, armor + 65);
+            alertMessage = '+65 BLINDAJE RECOGIDO';
+            mpClient?.send({ type: 'pickup_supply', kind: 'armor' });
+          } else {
+            slotAmmo.primary = slotStats.primary.magSize;
+            slotAmmo.secondary = slotStats.secondary.magSize;
+            slotAmmo.rpg = slotStats.rpg.magSize;
+            isReloading = false;
+            alertMessage = 'MUNICIÓN RECARGADA AL 100%';
+          }
+          alertTimer = 1.6;
+        }
+      }
+
+      // Battle Royale Storm Logic (offline shrinks here; online comes from server)
+      const distFromCenter = Math.hypot(playerPos.x, playerPos.z);
+      const outsideZone = arenaMode === 'battle_royale' && distFromCenter > zoneRadius;
+      if (!isOnline && arenaMode === 'battle_royale' && waveStatus === 'combat') {
+        offlineZoneShrinkTimer -= dt;
+        if (offlineZoneShrinkTimer <= 0 && zoneRadius > 6) {
+          zoneRadius = Math.max(6, zoneRadius - 5);
+          zonePhase += 1;
+          offlineZoneShrinkTimer = 16;
+          alertMessage = `¡ZONA SEGURA REDUCIDA A ${zoneRadius}m!`;
+          alertTimer = 2.6;
+        }
+        if (outsideZone && hp > 0) {
+          offlineStormTick += dt;
+          if (offlineStormTick >= 0.8) {
+            offlineStormTick = 0;
+            hp = Math.max(0, hp - 5);
+            damageFlash = 0.6;
+            audioSynth.playPlayerHit();
+            if (hp <= 0) waveStatus = 'gameover';
+          }
+        }
+      }
+
       // Camera & recoil
-      recoilPitch = THREE.MathUtils.lerp(recoilPitch, 0, Math.min(1, dt * 10));
-      recoilYaw = THREE.MathUtils.lerp(recoilYaw, 0, Math.min(1, dt * 10));
+      recoilPitch = THREE.MathUtils.lerp(recoilPitch, 0, Math.min(1, dt * 11));
+      recoilYaw = THREE.MathUtils.lerp(recoilYaw, 0, Math.min(1, dt * 11));
       weaponKickZ = THREE.MathUtils.lerp(weaponKickZ, 0, Math.min(1, dt * 14));
 
-      const bobY = Math.sin(walkPhase) * 0.035;
-      const bobX = Math.cos(walkPhase * 0.5) * 0.015;
+      const bobY = jumpHeightOffset > 0.05 ? 0 : Math.sin(walkPhase) * 0.03;
+      const bobX = jumpHeightOffset > 0.05 ? 0 : Math.cos(walkPhase * 0.5) * 0.014;
       camera.position.set(playerPos.x, playerPos.y + bobY, playerPos.z);
       camera.rotation.order = 'YXZ';
       camera.rotation.y = yaw + recoilYaw;
       camera.rotation.x = Math.max(-1.0, Math.min(1.0, pitch + recoilPitch));
 
-      const targetFov = isAds ? slotStats[activeSlot].adsFov : 70;
+      const targetFov = isAds ? slotStats[activeSlot].adsFov : 72;
       if (Math.abs(camera.fov - targetFov) > 0.1) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 14));
         camera.updateProjectionMatrix();
       }
 
       if (builtWeapon) {
-        const targetPos = isAds ? new THREE.Vector3(0, -0.155, -0.3) : new THREE.Vector3(0.22 + bobX, -0.22 - Math.abs(bobY) * 0.4, -0.42);
+        const targetPos = isAds
+          ? new THREE.Vector3(0, -0.155, -0.3)
+          : new THREE.Vector3(0.22 + bobX, -0.22 - Math.abs(bobY) * 0.4, -0.42);
         builtWeapon.root.position.lerp(targetPos, Math.min(1, dt * 14));
         builtWeapon.root.position.z += weaponKickZ;
       }
 
-      // Reload & firing
+      // Target-lock detection on dead-center reticle (0,0) + Mobile Aim-Assist + Auto-Fire
+      targetLocked = false;
+      if (hp > 0 && waveStatus !== 'gameover' && shootableTargetMeshes.length > 0) {
+        const forwardRay = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        raycaster.set(camera.position, forwardRay);
+        const centerHits = raycaster.intersectObjects(
+          [...shootableTargetMeshes, ...arena.shootableWorldMeshes],
+          false
+        );
+        if (
+          centerHits.length > 0 &&
+          (centerHits[0].object.userData?.enemyId || centerHits[0].object.userData?.remotePlayerId)
+        ) {
+          targetLocked = true;
+        } else if (autoFireRef.current || isFiring) {
+          // Subtle CoD Mobile aim-assist cone (~2.3 deg around crosshair)
+          const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+          const candidateTargets: THREE.Vector3[] = [];
+          for (const b of bots.values()) {
+            if (b.alive) candidateTargets.push(new THREE.Vector3(b.x, 1.25, b.z));
+          }
+          if (isPvpLike) {
+            for (const rp of remotePlayers.values()) {
+              if (rp.data.alive) {
+                candidateTargets.push(
+                  new THREE.Vector3(rp.built.root.position.x, 1.25, rp.built.root.position.z)
+                );
+              }
+            }
+          }
+          for (const tgt of candidateTargets) {
+            const toTgt = tgt.clone().sub(camera.position);
+            const dist = toTgt.length();
+            if (dist < 1 || dist > 48) continue;
+            const dot = camDir.dot(toTgt.clone().normalize());
+            if (dot > 0.9965) {
+              // Verify LOS isn't blocked by wall
+              raycaster.set(camera.position, toTgt.clone().normalize());
+              const wallHits = raycaster.intersectObjects(arena.shootableWorldMeshes, false);
+              if (wallHits.length === 0 || wallHits[0].distance > dist - 0.5) {
+                const desiredYaw = Math.atan2(-toTgt.x, -toTgt.z);
+                let dyaw = desiredYaw - yaw;
+                while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+                while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+                const desiredPitch = Math.atan2(toTgt.y, Math.hypot(toTgt.x, toTgt.z));
+                yaw += THREE.MathUtils.clamp(dyaw, -0.025, 0.025);
+                pitch += THREE.MathUtils.clamp(desiredPitch - pitch, -0.02, 0.02);
+                targetLocked = true;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      // Reload & firing (manual OR Auto-Fire)
       fireCooldown = Math.max(0, fireCooldown - dt);
       if (isReloading) {
         const mult = progress.rpgClass === 'vanguardia' && skillActiveLeft > 0 ? 0.45 : 1;
@@ -978,7 +1583,7 @@ export function SurvivalArena3D({
           isReloading = false;
           audioSynth.playReloadEnd();
         }
-      } else if (isFiring && fireCooldown <= 0) {
+      } else if ((isFiring || (autoFireRef.current && targetLocked)) && fireCooldown <= 0) {
         fireOnce();
       }
 
@@ -1012,7 +1617,7 @@ export function SurvivalArena3D({
         const stepVec = r.velocity.clone().multiplyScalar(dt);
         raycaster.set(r.mesh.position, stepVec.clone().normalize());
         const hits = raycaster.intersectObjects(
-          [...shootableEnemyMeshes, ...arena.shootableWorldMeshes],
+          [...shootableTargetMeshes, ...arena.shootableWorldMeshes],
           false
         );
         if (hits.length > 0 && hits[0].distance <= stepVec.length() + 0.35) {
@@ -1051,142 +1656,319 @@ export function SurvivalArena3D({
         }
       }
 
-      // Enemies AI: Chase player + fire periodically
+      // Bots AI (Survival waves OR PvP/BR tactical bots)
       let activeBoss: SurvivalHudState['activeBoss'] = null;
-      let aliveEnemies = 0;
+      let aliveBots = 0;
 
-      for (const ent of enemies.values()) {
-        if (!ent.alive) continue;
-        aliveEnemies += 1;
+      for (const bot of bots.values()) {
+        if (!bot.alive) {
+          if (bot.isPvpBot && arenaMode === 'pvp' && bot.respawnTimer > 0) {
+            bot.respawnTimer -= dt;
+            if (bot.respawnTimer <= 0) {
+              const sp = ARENA_SPAWN_RING[Math.floor(Math.random() * ARENA_SPAWN_RING.length)];
+              bot.x = sp[0];
+              bot.z = sp[1];
+              bot.hp = bot.maxHp;
+              bot.alive = true;
+              bot.built.root.position.set(bot.x, 0, bot.z);
+              bot.built.root.visible = true;
+              rebuildShootableTargets();
+            }
+          }
+          continue;
+        }
+        aliveBots += 1;
 
-        const isBoss = ent.role === 'boss_juggernaut' || ent.role === 'boss_titan';
+        const isBoss = bot.role === 'boss_juggernaut' || bot.role === 'boss_titan';
         if (isBoss) {
           activeBoss = {
-            name: ent.bossName || 'JEFE TÁCTICO',
-            title: ent.role === 'boss_titan' ? 'EXOTRAJE PESADO' : 'UNIDAD JUGGERNAUT',
-            hp: ent.hp,
-            maxHp: ent.maxHp,
-            enraged: ent.hp < ent.maxHp * 0.5,
+            name: bot.bossName || 'JEFE TÁCTICO',
+            title: bot.role === 'boss_titan' ? 'EXOTRAJE PESADO' : 'UNIDAD JUGGERNAUT',
+            hp: bot.hp,
+            maxHp: bot.maxHp,
+            enraged: bot.hp < bot.maxHp * 0.5,
           };
-          if (ent.built.bossRotor) {
-            ent.built.bossRotor.rotation.z += dt * (ent.hp < ent.maxHp * 0.5 ? 24 : 13);
+          if (bot.built.bossRotor) {
+            bot.built.bossRotor.rotation.z += dt * (bot.hp < bot.maxHp * 0.5 ? 24 : 13);
           }
         }
 
-        if (ent.hitFlash > 0) {
-          ent.hitFlash -= dt;
-          ent.built.hitMaterials.forEach((m) => m.emissive.setHex(0xff5555));
+        if (bot.hitFlash > 0) {
+          bot.hitFlash -= dt;
+          bot.built.hitMaterials.forEach((m) => m.emissive.setHex(0xff5555));
         } else {
-          ent.built.hitMaterials.forEach((m) => m.emissive.setHex(0x000000));
+          bot.built.hitMaterials.forEach((m) => m.emissive.setHex(0x000000));
         }
 
-        // Move toward player (or keep tactical range)
-        const dx = playerPos.x - ent.x;
-        const dz = playerPos.z - ent.z;
-        const dist = Math.hypot(dx, dz) || 1;
-        const minRange = ent.role === 'sniper' ? 14 : isBoss ? 8 : 5.5;
-        const moveSpeed =
-          (isBoss ? 2.6 : ent.role === 'heavy' ? 2.9 : 3.7) * (1 + Math.min(0.4, round * 0.03));
+        // PvP / BR Bots patrol tactical waypoints + duel player/each other; Survival bots chase player
+        let targetX = playerPos.x;
+        let targetZ = playerPos.z;
+        let targetIsBot: ArenaBotEntity | null = null;
 
-        if (dist > minRange && hp > 0) {
-          const step = moveSpeed * dt;
-          const res = resolveCylinderColliders(
-            ent.x + (dx / dist) * step,
-            ent.z + (dz / dist) * step,
-            0.65,
-            arena.colliders,
-            arena.bounds
+        if (bot.isPvpBot) {
+          // Battle Royale bots fight nearest rival (player or another bot!)
+          if (arenaMode === 'battle_royale') {
+            let bestDist = hp > 0 ? Math.hypot(playerPos.x - bot.x, playerPos.z - bot.z) : 999;
+            for (const other of bots.values()) {
+              if (!other.alive || other.id === bot.id) continue;
+              const d = Math.hypot(other.x - bot.x, other.z - bot.z);
+              if (d < bestDist - 2) {
+                bestDist = d;
+                targetX = other.x;
+                targetZ = other.z;
+                targetIsBot = other;
+              }
+            }
+          }
+
+          // Move toward waypoint (stay inside safe zone in BR)
+          const gx = bot.waypointX - bot.x;
+          const gz = bot.waypointZ - bot.z;
+          const gDist = Math.hypot(gx, gz);
+          if (gDist < 1.2 || Math.hypot(bot.x, bot.z) > zoneRadius - 2) {
+            const safeLim = Math.max(5, zoneRadius - 4);
+            const ang = Math.random() * Math.PI * 2;
+            const r = Math.random() * safeLim;
+            bot.waypointX = Math.cos(ang) * r;
+            bot.waypointZ = Math.sin(ang) * r;
+            bot.crouching = Math.random() < 0.25;
+          } else {
+            const step = 4.1 * dt;
+            const res = resolveCylinderColliders(
+              bot.x + (gx / gDist) * step,
+              bot.z + (gz / gDist) * step,
+              0.6,
+              arena.colliders,
+              arena.bounds
+            );
+            bot.x = res.x;
+            bot.z = res.z;
+            bot.walkPhase += dt * 9.5;
+            const swing = Math.sin(bot.walkPhase) * 0.48;
+            bot.built.leftLeg.rotation.x = swing;
+            bot.built.rightLeg.rotation.x = -swing;
+          }
+          bot.built.bodyPivot.position.y = THREE.MathUtils.lerp(
+            bot.built.bodyPivot.position.y,
+            bot.crouching ? -0.42 : 0,
+            dt * 8
           );
-          ent.x = res.x;
-          ent.z = res.z;
-          ent.built.root.position.set(ent.x, 0, ent.z);
+          bot.built.root.position.set(bot.x, 0, bot.z);
+        } else {
+          const dx = playerPos.x - bot.x;
+          const dz = playerPos.z - bot.z;
+          const dist = Math.hypot(dx, dz) || 1;
+          const minRange = bot.role === 'sniper' ? 14 : isBoss ? 8 : 5.5;
+          const moveSpeed =
+            (isBoss ? 2.6 : bot.role === 'heavy' ? 2.9 : 3.7) * (1 + Math.min(0.4, round * 0.03));
+
+          if (dist > minRange && hp > 0) {
+            const step = moveSpeed * dt;
+            const res = resolveCylinderColliders(
+              bot.x + (dx / dist) * step,
+              bot.z + (dz / dist) * step,
+              0.65,
+              arena.colliders,
+              arena.bounds
+            );
+            bot.x = res.x;
+            bot.z = res.z;
+            bot.walkPhase += dt * 9;
+            const swing = Math.sin(bot.walkPhase) * 0.42;
+            bot.built.leftLeg.rotation.x = swing;
+            bot.built.rightLeg.rotation.x = -swing;
+            bot.built.root.position.set(bot.x, 0, bot.z);
+          }
         }
 
-        // Face player
-        ent.built.root.rotation.y = Math.atan2(dx, dz);
+        const dx = targetX - bot.x;
+        const dz = targetZ - bot.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        bot.built.root.rotation.y = Math.atan2(dx, dz);
 
-        // Fire at player if line-of-sight is reasonably open
-        ent.attackCooldown -= dt;
-        if (ent.muzzleFlashTimer > 0) {
-          ent.muzzleFlashTimer -= dt;
-          ent.built.muzzleFlash.visible = ent.muzzleFlashTimer > 0;
+        bot.attackCooldown -= dt;
+        if (bot.muzzleFlashTimer > 0) {
+          bot.muzzleFlashTimer -= dt;
+          bot.built.muzzleFlash.visible = bot.muzzleFlashTimer > 0;
         }
-        if (ent.attackCooldown <= 0 && hp > 0 && dist < 34) {
-          ent.attackCooldown = isBoss ? 0.95 : ent.role === 'sniper' ? 2.4 : 1.55;
-          ent.muzzleFlashTimer = 0.08;
-          ent.built.muzzleFlash.visible = true;
+        if (bot.attackCooldown <= 0 && (targetIsBot || hp > 0) && dist < 34) {
+          bot.attackCooldown = isBoss ? 0.95 : bot.isPvpBot ? 1.35 : bot.role === 'sniper' ? 2.4 : 1.55;
+          bot.muzzleFlashTimer = 0.08;
+          bot.built.muzzleFlash.visible = true;
 
-          // Check LOS from enemy to player
-          const eyePos = new THREE.Vector3(ent.x, 1.5, ent.z);
-          const toPlayer = playerPos.clone().sub(eyePos);
-          raycaster.set(eyePos, toPlayer.clone().normalize());
+          const eyePos = new THREE.Vector3(bot.x, 1.45, bot.z);
+          const aimVec = new THREE.Vector3(targetX, targetIsBot ? 1.25 : playerPos.y - 0.1, targetZ).sub(
+            eyePos
+          );
+          raycaster.set(eyePos, aimVec.clone().normalize());
           const blockers = raycaster.intersectObjects(arena.shootableWorldMeshes, false);
           const blocked = blockers.length > 0 && blockers[0].distance < dist - 0.8;
 
-          if (!blocked && Math.random() < (isBoss ? 0.72 : 0.48)) {
-            const titanShield = progress.rpgClass === 'titan' && skillActiveLeft > 0 ? 0.5 : 1;
-            const rawDmg = Math.round((isBoss ? 14 : 8) * (1 + round * 0.06) * titanShield);
-            if (armor > 0) {
-              const abs = Math.min(armor, Math.round(rawDmg * 0.75));
-              armor = Math.max(0, armor - abs);
-              hp = Math.max(0, hp - Math.max(1, rawDmg - abs));
-            } else {
-              hp = Math.max(0, hp - rawDmg);
-            }
-            damageFlash = 0.85;
-            audioSynth.playPlayerHit();
-            if (hp <= 0) {
-              waveStatus = 'gameover';
+          if (!blocked) {
+            if (targetIsBot) {
+              if (Math.random() < 0.55) {
+                targetIsBot.hp -= 24;
+                targetIsBot.hitFlash = 0.14;
+                if (targetIsBot.hp <= 0) {
+                  targetIsBot.alive = false;
+                  scene.remove(targetIsBot.built.root);
+                  targetIsBot.built.dispose();
+                  pushKillFeed(`${bot.name} → ${targetIsBot.name}`);
+                  rebuildShootableTargets();
+                }
+              }
+            } else if (!isOnline && Math.random() < (isBoss ? 0.72 : bot.isPvpBot ? 0.42 : 0.48)) {
+              const titanShield = progress.rpgClass === 'titan' && skillActiveLeft > 0 ? 0.5 : 1;
+              const rawDmg = Math.round(
+                (isBoss ? 14 : bot.isPvpBot ? 11 : 8) * (1 + round * 0.05) * titanShield
+              );
+              if (armor > 0) {
+                const abs = Math.min(armor, Math.round(rawDmg * 0.75));
+                armor = Math.max(0, armor - abs);
+                hp = Math.max(0, hp - Math.max(1, rawDmg - abs));
+              } else {
+                hp = Math.max(0, hp - rawDmg);
+              }
+              damageFlash = 0.85;
+              audioSynth.playPlayerHit();
+              if (hp <= 0) {
+                if (arenaMode === 'pvp') {
+                  offlineRespawnTimer = 3.0;
+                  pushKillFeed(`${bot.name} → Tú`);
+                  alertMessage = `¡ABATIDO POR ${bot.name}! REAPARECIENDO...`;
+                  alertTimer = 2.8;
+                } else {
+                  waveStatus = 'gameover';
+                }
+              }
             }
           }
         }
       }
 
-      // Offline Wave Progression
-      if (!mpClient && waveStatus === 'combat' && aliveEnemies === 0) {
-        waveStatus = 'intermission';
-        offlineIntermissionTimer = 4.2;
-        onSaveRewardsRef.current(round, 85 + round * 15, 70 + round * 12);
-        matchCredits += 85;
-        hp = Math.min(rpgTotals.maxHp, hp + 25);
-        alertMessage = `¡RONDA ${round} SUPERADA! +${85 + round * 15} CR`;
-        alertTimer = 3.0;
-      } else if (!mpClient && waveStatus === 'intermission') {
-        offlineIntermissionTimer -= dt;
-        if (offlineIntermissionTimer <= 0) {
-          round += 1;
-          spawnOfflineWave(round);
+      // Offline Survival & Battle Royale End Conditions
+      if (!isOnline && arenaMode === 'survival') {
+        if (waveStatus === 'combat' && aliveBots === 0) {
+          waveStatus = 'intermission';
+          offlineIntermissionTimer = 4.2;
+          onSaveRewardsRef.current(round, 85 + round * 15, 70 + round * 12);
+          matchCredits += 85;
+          hp = Math.min(rpgTotals.maxHp, hp + 25);
+          alertMessage = `¡RONDA ${round} SUPERADA! +${85 + round * 15} CR`;
+          alertTimer = 3.0;
+        } else if (waveStatus === 'intermission') {
+          offlineIntermissionTimer -= dt;
+          if (offlineIntermissionTimer <= 0) {
+            round += 1;
+            spawnOfflineSurvivalWave(round);
+          }
+        }
+      } else if (!isOnline && arenaMode === 'battle_royale' && waveStatus === 'combat') {
+        if (aliveBots === 0 && hp > 0) {
+          waveStatus = 'gameover';
+          winnerName = progress.playerName;
+          onSaveRewardsRef.current(round, 220, 180);
         }
       }
 
       if (waveStatus === 'gameover' && !rewardsFlushedForGameOver) {
         rewardsFlushedForGameOver = true;
-        onSaveRewardsRef.current(round, Math.max(40, rewardsBankedCredits), Math.max(30, rewardsBankedXp));
+        onSaveRewardsRef.current(
+          round,
+          Math.max(50, rewardsBankedCredits),
+          Math.max(40, rewardsBankedXp)
+        );
       }
 
-      // Interpolate remote allies + project HUD labels
-      const projectedAllies: SurvivalHudState['projectedAllies'] = [];
+      // Interpolate remote players + project HUD nameplates
+      const projectedEntities: SurvivalHudState['projectedEntities'] = [];
       const w = container.clientWidth;
       const h = container.clientHeight;
-      for (const ally of remoteAllies.values()) {
-        ally.built.root.position.lerp(ally.targetPos, Math.min(1, dt * 12));
-        ally.built.root.rotation.y = ally.targetYaw + Math.PI;
-        const headWorld = ally.built.root.position.clone().add(new THREE.Vector3(0, 2.05, 0));
-        const proj = headWorld.project(camera);
-        if (proj.z < 1) {
-          projectedAllies.push({
-            id: ally.id,
-            name: ally.data.name,
-            x: (proj.x * 0.5 + 0.5) * w,
-            y: (-proj.y * 0.5 + 0.5) * h,
-            hp: ally.data.hp,
-            maxHp: ally.data.maxHp,
-            alive: ally.data.alive,
-          });
+      const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+
+      for (const rp of remotePlayers.values()) {
+        const moveDist = rp.built.root.position.distanceTo(rp.targetPos);
+        rp.built.root.position.lerp(rp.targetPos, Math.min(1, dt * 12));
+        rp.built.root.rotation.y = rp.targetYaw + Math.PI;
+        rp.built.bodyPivot.position.y = THREE.MathUtils.lerp(
+          rp.built.bodyPivot.position.y,
+          rp.data.crouching ? -0.42 : 0,
+          dt * 10
+        );
+        if (moveDist > 0.03) {
+          rp.walkPhase += dt * 10;
+          const sw = Math.sin(rp.walkPhase) * 0.45;
+          rp.built.leftLeg.rotation.x = sw;
+          rp.built.rightLeg.rotation.x = -sw;
+        }
+        if (rp.hitFlash > 0) {
+          rp.hitFlash -= dt;
+          rp.built.hitMaterials.forEach((m) => m.emissive.setHex(0xffffff));
+        } else {
+          rp.built.hitMaterials.forEach((m) => m.emissive.setHex(0x000000));
+        }
+
+        const headWorld = rp.built.root.position.clone().add(new THREE.Vector3(0, 2.05, 0));
+        const toRp = headWorld.clone().sub(camera.position);
+        if (toRp.dot(camForward) > 0.1) {
+          const proj = headWorld.project(camera);
+          if (proj.z < 1) {
+            projectedEntities.push({
+              id: rp.id,
+              name: rp.data.name,
+              x: (proj.x * 0.5 + 0.5) * w,
+              y: (-proj.y * 0.5 + 0.5) * h,
+              hp: rp.data.hp,
+              maxHp: rp.data.maxHp,
+              armor: rp.data.armor,
+              alive: rp.data.alive,
+              isEnemy: isPvpLike,
+            });
+          }
         }
       }
 
-      // Periodic WebSocket player state sync (~20Hz)
+      // Also project PvP bot nameplates when close & in front so they feel like real opponents
+      if (isPvpLike) {
+        for (const bot of bots.values()) {
+          if (!bot.alive) continue;
+          const headWorld = new THREE.Vector3(bot.x, 2.02, bot.z);
+          const toBot = headWorld.clone().sub(camera.position);
+          const d = toBot.length();
+          if (d < 28 && toBot.dot(camForward) > 0.3) {
+            const proj = headWorld.project(camera);
+            if (proj.z < 1) {
+              projectedEntities.push({
+                id: bot.id,
+                name: bot.name,
+                x: (proj.x * 0.5 + 0.5) * w,
+                y: (-proj.y * 0.5 + 0.5) * h,
+                hp: bot.hp,
+                maxHp: bot.maxHp,
+                alive: true,
+                isEnemy: true,
+              });
+            }
+          }
+        }
+      }
+
+      // Sync local entry in roster map & send WebSocket update (~20Hz)
+      const meEntry = playersRosterMap.get(myPlayerId);
+      if (meEntry) {
+        meEntry.x = playerPos.x;
+        meEntry.y = playerPos.y;
+        meEntry.z = playerPos.z;
+        meEntry.yaw = yaw;
+        meEntry.crouching = isCrouching;
+        meEntry.hp = Math.round(hp);
+        meEntry.armor = Math.round(armor);
+        meEntry.kills = kills;
+        meEntry.score = score;
+        meEntry.alive = hp > 0;
+        meEntry.weaponId = weaponSlots[activeSlot];
+      }
+
       netSyncAccum += dt;
       if (mpClient && netSyncAccum >= 0.05) {
         netSyncAccum = 0;
@@ -1196,6 +1978,7 @@ export function SurvivalArena3D({
           y: playerPos.y,
           z: playerPos.z,
           yaw,
+          crouching: isCrouching,
           hp: Math.round(hp),
           armor: Math.round(armor),
           alive: hp > 0,
@@ -1203,15 +1986,42 @@ export function SurvivalArena3D({
         });
       }
 
-      // Push React HUD snapshot ~20Hz
+      // Push React HUD + Radar Blips snapshot ~20Hz
       hudAccum += dt;
       if (hudAccum >= 0.05) {
         hudAccum = 0;
         const stats = slotStats[activeSlot];
+        const radarBlips: RadarBlip[] = [];
+        for (const bot of bots.values()) {
+          if (!bot.alive) continue;
+          radarBlips.push({
+            x: bot.x,
+            z: bot.z,
+            kind: bot.role.startsWith('boss_') ? 'boss' : 'enemy',
+          });
+        }
+        for (const rp of remotePlayers.values()) {
+          if (!rp.data.alive) continue;
+          radarBlips.push({
+            x: rp.built.root.position.x,
+            z: rp.built.root.position.z,
+            kind: isPvpLike ? 'enemy' : 'ally',
+          });
+        }
+        for (const sup of supplyPickups) {
+          if (sup.active) {
+            radarBlips.push({ x: sup.x, z: sup.z, kind: 'loot' });
+          }
+        }
+
+        const aliveHumanOpponents = Array.from(remotePlayers.values()).filter((rp) => rp.data.alive)
+          .length;
+
         setHud({
+          arenaMode,
           round,
           waveStatus,
-          enemiesRemaining: aliveEnemies,
+          enemiesRemaining: aliveBots + (isPvpLike ? aliveHumanOpponents : 0),
           hp,
           maxHp: rpgTotals.maxHp,
           armor,
@@ -1222,6 +2032,7 @@ export function SurvivalArena3D({
           reloadProgress: Math.min(1, reloadElapsed / Math.max(0.1, stats.reloadTimeSec)),
           isAds,
           isSprinting,
+          isCrouching,
           activeSlot,
           weaponName: WEAPONS[weaponSlots[activeSlot]].name,
           optic: stats.optic,
@@ -1232,12 +2043,22 @@ export function SurvivalArena3D({
           skillActiveLeft,
           damageFlash,
           hitMarkerType,
+          targetLocked,
           alertMessage,
           activeBoss,
           roomCode: activeRoomCode,
           connected: isConnected,
-          allies: Array.from(remoteAllies.values()).map((a) => a.data),
-          projectedAllies,
+          connectedPlayers: Array.from(playersRosterMap.values()),
+          projectedEntities,
+          zoneRadius,
+          zonePhase,
+          outsideZone,
+          winnerName,
+          killFeed: [...killFeed],
+          playerX: playerPos.x,
+          playerZ: playerPos.z,
+          playerYaw: yaw,
+          radarBlips,
         });
       }
 
@@ -1256,13 +2077,19 @@ export function SurvivalArena3D({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerUp);
       mpClient?.disconnect();
-      clearAllEnemies();
-      for (const ally of remoteAllies.values()) {
-        scene.remove(ally.built.root);
-        ally.built.dispose();
+      clearAllBots();
+      for (const rp of remotePlayers.values()) {
+        scene.remove(rp.built.root);
+        rp.built.dispose();
       }
-      remoteAllies.clear();
+      remotePlayers.clear();
       if (builtWeapon) builtWeapon.dispose();
+      zoneWallGeo.dispose();
+      zoneWallMat.dispose();
+      zoneRingGeo.dispose();
+      zoneRingMat.dispose();
+      pickupGeo.dispose();
+      Object.values(pickupMats).forEach((m) => m.dispose());
       arena.dispose();
       textures.dispose();
       tracerGeo.dispose();
@@ -1287,6 +2114,15 @@ export function SurvivalArena3D({
         primaryWeaponId={progress.primaryWeapon}
         secondaryWeaponId={progress.secondaryWeapon}
         isOnline={isOnline}
+        hudLayout={progress.hudLayout}
+        autoFire={progress.autoFire}
+        onSaveHudSettings={(hudLayout, autoFire) =>
+          onUpdateProgress({
+            ...progressRef.current,
+            hudLayout,
+            autoFire,
+          })
+        }
         controlsRef={controlsRef}
         muted={muted}
         onToggleMute={onToggleMute}

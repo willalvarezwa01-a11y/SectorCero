@@ -598,6 +598,37 @@ export function ARCameraMode({
       rebuildNpcMeshes();
     };
 
+    // 3D Avatar for Duelo Amigo in VR fallback (when camera is unavailable)
+    let vrFriendAvatar: { id: string; built: BuiltEnemy; meshes: THREE.Object3D[]; hitFlash: number } | null = null;
+    const ensureVrFriendAvatar = (friend: NetPlayer | undefined) => {
+      if (!friend || !friend.alive || subModeRef.current !== 'friend_pvp' || cameraReadyRef.current) {
+        if (vrFriendAvatar) {
+          vrFriendAvatar.built.root.visible = false;
+        }
+        return;
+      }
+      if (!vrFriendAvatar || vrFriendAvatar.id !== friend.id) {
+        if (vrFriendAvatar) {
+          scene.remove(vrFriendAvatar.built.root);
+          vrFriendAvatar.built.dispose();
+        }
+        const built = buildEnemy3D(friend.id, 'assault', textures, 'citadel_rooftop');
+        built.hitMaterials.forEach((m) => m.color.setHex(0xef4444));
+        built.root.position.set(0, currentFloorY, -5.5);
+        built.root.lookAt(0, currentFloorY, 0);
+        scene.add(built.root);
+        const meshes: THREE.Object3D[] = [];
+        built.root.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh && obj.userData?.enemyId) {
+            meshes.push(obj);
+          }
+        });
+        vrFriendAvatar = { id: friend.id, built, meshes, hitFlash: 0 };
+      }
+      vrFriendAvatar.built.root.visible = true;
+      vrFriendAvatar.built.root.position.y = currentFloorY;
+    };
+
     // Tracers, Rockets & Explosions for AR/VR including RPG-7!
     const tracers: { mesh: THREE.Mesh; life: number }[] = [];
     const rockets: { mesh: THREE.Mesh; vel: THREE.Vector3; dmg: number; radius: number; life: number }[] = [];
@@ -777,7 +808,7 @@ export function ARCameraMode({
       fireCooldown = 60 / stats.fireRateRpm;
       flashTimer = 0.055;
       kickZ = 0.055;
-      recoilPitch = Math.min(0.14, recoilPitch + stats.recoilKick * 0.012);
+      recoilPitch = Math.min(0.085, recoilPitch + stats.recoilKick * 0.008);
       audioSynth.playGunshot(slots[slot], stats.suppressed);
 
       const muzzlePos = new THREE.Vector3();
@@ -786,20 +817,35 @@ export function ARCameraMode({
       if (subModeRef.current === 'friend_pvp') {
         const aimEnd = new THREE.Vector3(0, 0, -7).applyQuaternion(camera.quaternion);
         spawnTracer(muzzlePos, aimEnd);
-        if (videoRef.current && mpClientRef.current && pvpRoomCodeRef.current) {
-          const lock = scanner.scoreCrosshairTarget(videoRef.current, calibratedRgbRef.current);
-          const enemyFriend = pvpPlayersRef.current.find((p) => p.id !== myIdRef.current && p.alive);
-          if (lock.locked && enemyFriend) {
+        const enemyFriend = pvpPlayersRef.current.find((p) => p.id !== myIdRef.current && p.alive);
+        if (mpClientRef.current && pvpRoomCodeRef.current && enemyFriend) {
+          let hitConfirmed = false;
+          let isHeadshot = false;
+          if (cameraReadyRef.current && videoRef.current) {
+            const lock = scanner.scoreCrosshairTarget(videoRef.current, calibratedRgbRef.current);
+            hitConfirmed = lock.locked;
+            isHeadshot = lock.isHeadshot;
+          } else if (vrFriendAvatar && vrFriendAvatar.built.root.visible) {
+            const rDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+            raycaster.set(camera.position, rDir);
+            const hits = raycaster.intersectObjects(vrFriendAvatar.meshes, false);
+            if (hits.length > 0) {
+              hitConfirmed = true;
+              isHeadshot = hits[0].object.userData?.hitbox === 'head';
+              vrFriendAvatar.hitFlash = 0.14;
+            }
+          }
+          if (hitConfirmed) {
             mpClientRef.current.send({
               type: 'ar_hit',
               targetId: enemyFriend.id,
               damage: stats.damage,
-              isHeadshot: lock.isHeadshot,
+              isHeadshot,
               armorPen: stats.armorPenetration,
             });
-            setHitMarker(lock.isHeadshot ? 'headshot' : 'normal');
+            setHitMarker(isHeadshot ? 'headshot' : 'normal');
             window.setTimeout(() => setHitMarker('none'), 160);
-            audioSynth.playHitConfirm(lock.isHeadshot);
+            audioSynth.playHitConfirm(isHeadshot);
           }
         }
       } else if (stats.isExplosive) {
@@ -1204,6 +1250,17 @@ export function ARCameraMode({
         }
       }
 
+      const enemyFriendNow = pvpPlayersRef.current.find((p) => p.id !== myIdRef.current && p.alive);
+      ensureVrFriendAvatar(enemyFriendNow);
+      if (vrFriendAvatar && vrFriendAvatar.built.root.visible) {
+        if (vrFriendAvatar.hitFlash > 0) {
+          vrFriendAvatar.hitFlash -= dt;
+          vrFriendAvatar.built.hitMaterials.forEach((m) => m.emissive.setHex(0xffffff));
+        } else {
+          vrFriendAvatar.built.hitMaterials.forEach((m) => m.emissive.setHex(0x000000));
+        }
+      }
+
       setDamageFlash((f) => Math.max(0, f - dt * 2.5));
       renderer.render(scene, camera);
     };
@@ -1219,6 +1276,10 @@ export function ARCameraMode({
       container.removeEventListener('pointerup', onPointerUp);
       mpClientRef.current?.disconnect();
       clearSoloNpcs();
+      if (vrFriendAvatar) {
+        scene.remove(vrFriendAvatar.built.root);
+        vrFriendAvatar.built.dispose();
+      }
       if (builtWeapon) builtWeapon.dispose();
       textures.dispose();
       vrGeos.forEach((g) => g.dispose());
@@ -1615,7 +1676,9 @@ export function ARCameraMode({
                   <span>SALA {pvpRoomCode}</span>
                   {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                 </button>
-                <span className="text-slate-400 font-mono-num">{pvpPlayers.length}/4</span>
+                <span className="text-slate-400 font-mono-num">
+                  Conectados ({pvpPlayers.length}/4): {pvpPlayers.map((p) => p.name).join(', ') || progress.playerName}
+                </span>
               </div>
               {friendPlayer ? (
                 <div className="flex flex-col gap-1">

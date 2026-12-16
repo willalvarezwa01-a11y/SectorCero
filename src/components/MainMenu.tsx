@@ -11,7 +11,7 @@ interface MainMenuProps {
   muted: boolean;
   onToggleMute: () => void;
   onOpenArmory: () => void;
-  onOpenRpgHub: () => void;
+  onOpenRpgHub: (initialMode?: 'pvp' | 'battle_royale' | 'survival') => void;
   onOpenArCamera: () => void;
   onStartMission: (mission: MissionDef) => void;
 }
@@ -81,33 +81,42 @@ export function MainMenu({
           <div className="md:col-span-7 rounded-xl bg-[#10141d] border border-white/10 p-5 flex flex-col justify-between">
             <div>
               <div className="text-xs font-semibold text-amber-400">
-                Operaciones tácticas · RPG · Supervivencia · Cámara RA
+                Multijugador Táctico · PvP · Battle Royale · RPG · Cámara RA
               </div>
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1 text-balance">
-                Combate táctico por sectores, rondas con amigos y duelos en Cámara RA
+                Combate PvP, Battle Royale, Rondas RPG Online y Cámara RA/VR
               </h1>
               <p className="text-sm text-slate-400 mt-2 max-w-2xl leading-relaxed">
-                Despliega misiones con Jefes Finales, muévete libremente con clases RPG en rondas online u offline, o activa la cámara real para combatir con NPCs detrás de tus obstáculos o retar a un amigo.
+                Juega Duelo PvP y Battle Royale con layout totalmente personalizable estilo móvil, o despliega misiones con Jefes Finales y Cámara RA 360°.
               </p>
             </div>
 
             <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onClick={onOpenRpgHub}
-                className="flex-1 min-w-[200px] min-h-[44px] px-4 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                onClick={() => onOpenRpgHub('pvp')}
+                className="flex-1 min-w-[165px] min-h-[44px] px-3.5 rounded-lg bg-red-500 hover:bg-red-400 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Crosshair className="w-4 h-4" />
+                <span>PvP / Battle Royale</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenRpgHub('survival')}
+                className="flex-1 min-w-[165px] min-h-[44px] px-3.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 <Users className="w-4 h-4" />
-                <span>Rondas RPG (Online / Offline)</span>
+                <span>Rondas RPG Online</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenArCamera}
-                className="flex-1 min-w-[200px] min-h-[44px] px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                className="flex-1 min-w-[165px] min-h-[44px] px-3.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 <Camera className="w-4 h-4" />
-                <span>Cámara RA / VR 360° + PvP</span>
+                <span>Cámara RA / VR 360°</span>
               </button>
             </div>
           </div>

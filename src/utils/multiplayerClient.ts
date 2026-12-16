@@ -1,6 +1,16 @@
-import { EnemyRole } from '../types/game';
+import { ArenaMode, EnemyRole } from '../types/game';
 
-export type RoomMode = 'survival' | 'ar_duel';
+export type RoomMode = ArenaMode | 'ar_duel';
+
+export interface PublicRoomSummary {
+  code: string;
+  mode: RoomMode;
+  players: number;
+  maxPlayers: number;
+  round: number;
+  bestRound: number;
+  playerNames: string[];
+}
 
 export interface NetPlayer {
   id: string;
@@ -11,6 +21,7 @@ export interface NetPlayer {
   y: number;
   z: number;
   yaw: number;
+  crouching?: boolean;
   hp: number;
   maxHp: number;
   armor: number;
@@ -40,6 +51,9 @@ export interface NetRoomState {
   bestRound: number;
   waveStatus: 'combat' | 'intermission' | 'gameover';
   intermissionEndsAt: number;
+  zoneRadius?: number;
+  zonePhase?: number;
+  winnerName?: string | null;
   players: NetPlayer[];
   enemies: NetEnemy[];
 }
@@ -54,6 +68,7 @@ export type ServerEvent =
       y: number;
       z: number;
       yaw: number;
+      crouching?: boolean;
       hp: number;
       armor: number;
       alive: boolean;
@@ -93,19 +108,25 @@ export type ServerEvent =
       isHeadshot: boolean;
       eliminated: boolean;
       players: NetPlayer[];
+      winnerName?: string | null;
+      waveStatus?: 'combat' | 'intermission' | 'gameover';
     }
+  | { type: 'pong'; ts: number }
   | { type: 'error'; message: string };
 
-export function resolveWsUrl(customServerUrl?: string): string {
+const DEFAULT_PUBLIC_CLOUD_SERVER =
+  'https://ais-pre-7gxzmygq4zjp5hmjsxq7es-800205625901.us-west2.run.app';
+
+export function resolveHttpUrl(customServerUrl?: string): string {
   const raw = (customServerUrl || '').trim();
   if (raw) {
     try {
       const normalized = raw.startsWith('http') || raw.startsWith('ws') ? raw : `https://${raw}`;
       const u = new URL(normalized);
-      const wsProto = u.protocol === 'https:' || u.protocol === 'wss:' ? 'wss:' : 'ws:';
-      return `${wsProto}//${u.host}/ws`;
+      const httpProto = u.protocol === 'wss:' || u.protocol === 'https:' ? 'https:' : 'http:';
+      return `${httpProto}//${u.host}`;
     } catch {
-      // Fallback to location below
+      // Fallback below
     }
   }
 
@@ -115,17 +136,39 @@ export function resolveWsUrl(customServerUrl?: string): string {
       window.location.protocol === 'file:' ||
       (window.location.hostname === 'localhost' && !window.location.port);
     if (!isCapacitorLocal) {
-      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      return `${wsProto}//${window.location.host}/ws`;
+      return `${window.location.protocol}//${window.location.host}`;
     }
   }
-  return 'ws://10.0.2.2:3000/ws';
+  return DEFAULT_PUBLIC_CLOUD_SERVER;
+}
+
+export function resolveWsUrl(customServerUrl?: string): string {
+  const httpBase = resolveHttpUrl(customServerUrl);
+  const u = new URL(httpBase);
+  const wsProto = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${wsProto}//${u.host}/ws`;
+}
+
+export async function fetchPublicRooms(customServerUrl?: string): Promise<PublicRoomSummary[]> {
+  try {
+    const base = resolveHttpUrl(customServerUrl);
+    const res = await fetch(`${base}/api/rooms`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { rooms?: PublicRoomSummary[] };
+    return Array.isArray(data.rooms) ? data.rooms : [];
+  } catch {
+    return [];
+  }
 }
 
 export class MultiplayerClient {
   private ws: WebSocket | null = null;
   private listeners = new Set<(evt: ServerEvent) => void>();
   private statusListeners = new Set<(connected: boolean) => void>();
+  private pingTimer: number | null = null;
+  private reconnectTimer: number | null = null;
+  private manualClose = false;
+  private reconnectAttempts = 0;
 
   public connect(
     customServerUrl: string | undefined,
@@ -133,6 +176,7 @@ export class MultiplayerClient {
       mode: RoomMode;
       roomCode?: string;
       createNew?: boolean;
+      quickMatch?: boolean;
       playerName: string;
       rpgClass: string;
       weaponId: string;
@@ -141,18 +185,44 @@ export class MultiplayerClient {
     }
   ) {
     this.disconnect();
+    this.manualClose = false;
+    this.reconnectAttempts = 0;
+    this.openSocket(customServerUrl, joinPayload);
+  }
+
+  private openSocket(
+    customServerUrl: string | undefined,
+    joinPayload: {
+      mode: RoomMode;
+      roomCode?: string;
+      createNew?: boolean;
+      quickMatch?: boolean;
+      playerName: string;
+      rpgClass: string;
+      weaponId: string;
+      maxHp: number;
+      maxArmor: number;
+    }
+  ) {
     const url = resolveWsUrl(customServerUrl);
     const socket = new WebSocket(url);
     this.ws = socket;
 
     socket.onopen = () => {
+      this.reconnectAttempts = 0;
       this.statusListeners.forEach((fn) => fn(true));
       this.send({ type: 'join_room', ...joinPayload });
+
+      if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
+      this.pingTimer = window.setInterval(() => {
+        this.send({ type: 'ping' });
+      }, 8000);
     };
 
     socket.onmessage = (e) => {
       try {
         const evt = JSON.parse(String(e.data)) as ServerEvent;
+        if (evt.type === 'pong') return;
         this.listeners.forEach((fn) => fn(evt));
       } catch {
         // Ignore malformed packets
@@ -160,16 +230,30 @@ export class MultiplayerClient {
     };
 
     socket.onerror = () => {
-      this.listeners.forEach((fn) =>
-        fn({
-          type: 'error',
-          message: 'No se pudo conectar al servidor online. Verifica la URL o la red.',
-        })
-      );
+      if (this.reconnectAttempts === 0) {
+        this.listeners.forEach((fn) =>
+          fn({
+            type: 'error',
+            message: 'Reconectando al servidor online...',
+          })
+        );
+      }
     };
 
     socket.onclose = () => {
       this.statusListeners.forEach((fn) => fn(false));
+      if (this.pingTimer !== null) {
+        window.clearInterval(this.pingTimer);
+        this.pingTimer = null;
+      }
+      if (!this.manualClose && this.reconnectAttempts < 3) {
+        this.reconnectAttempts += 1;
+        this.reconnectTimer = window.setTimeout(() => {
+          if (!this.manualClose) {
+            this.openSocket(customServerUrl, joinPayload);
+          }
+        }, 1400 * this.reconnectAttempts);
+      }
     };
   }
 
@@ -190,6 +274,15 @@ export class MultiplayerClient {
   }
 
   public disconnect() {
+    this.manualClose = true;
+    if (this.pingTimer !== null) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.ws) {
       this.ws.onopen = null;
       this.ws.onmessage = null;

@@ -705,9 +705,12 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
       audioSynth.playGunshot(cur.id, stats.suppressed);
 
       // Viewmodel kick & muzzle flash
-      const kickScale = s.isAds ? 0.65 : 1.0;
-      s.recoilPitch += THREE.MathUtils.degToRad(stats.recoilKick * kickScale);
-      s.recoilYaw += THREE.MathUtils.degToRad((Math.random() - 0.5) * stats.recoilKick * 0.55 * kickScale);
+      const kickScale = s.isAds ? 0.55 : 0.85;
+      s.recoilPitch = Math.min(
+        THREE.MathUtils.degToRad(4.8),
+        s.recoilPitch + THREE.MathUtils.degToRad(stats.recoilKick * kickScale * 0.72)
+      );
+      s.recoilYaw += THREE.MathUtils.degToRad((Math.random() - 0.5) * stats.recoilKick * 0.4 * kickScale);
       s.gunKickZ = Math.min(0.08, s.gunKickZ + 0.045);
       s.boltKick = 1.0;
       s.muzzleFlashLife = stats.suppressed ? 0.025 : 0.055;

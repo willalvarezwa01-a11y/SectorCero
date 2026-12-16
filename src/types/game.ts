@@ -152,6 +152,27 @@ export interface RpgUpgrades {
   agility: number; // +6% move/reload speed per rank
 }
 
+export type ArenaMode = 'survival' | 'pvp' | 'battle_royale';
+
+export type HudControlId =
+  | 'joystick'
+  | 'fire'
+  | 'ads'
+  | 'reload'
+  | 'jump'
+  | 'crouch'
+  | 'sprint'
+  | 'skill'
+  | 'weapons';
+
+export interface HudControlPlacement {
+  xPct: number; // 0..100 viewport width %
+  yPct: number; // 0..100 viewport height %
+  scale: number; // 0.7..1.5
+}
+
+export type CustomHudLayout = Record<HudControlId, HudControlPlacement>;
+
 export interface PlayerProgress {
   playerName: string;
   serverUrl: string;
@@ -167,6 +188,8 @@ export interface PlayerProgress {
   rpgClass: RpgClassId;
   rpgUpgrades: RpgUpgrades;
   bestSurvivalRound: number;
+  autoFire: boolean;
+  hudLayout: CustomHudLayout;
 }
 
 export interface ActiveBossHud {

@@ -217,50 +217,52 @@ export function MissionHUD({
           </div>
         )}
 
-        {/* Crosshair / Optic Reticle */}
+        {/* Crosshair / Optic Reticle (strictly dead-center 50vw/50vh matching 3D raycaster) */}
         {!hud.isMoving && !hud.isCovering && (
-          <div className="relative flex items-center justify-center">
-            {hud.isAds && hud.optic === 'acog_2x' ? (
-              <div className="relative w-44 h-44 flex items-center justify-center">
-                <div className="absolute inset-0 rounded-full border-2 border-slate-950/90" />
-                <div className="w-full h-[1px] bg-slate-950/75" />
-                <div className="h-full w-[1px] bg-slate-950/75 absolute" />
-                <div className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
-              </div>
-            ) : hud.isAds && hud.optic === 'holo' ? (
-              <div className="relative flex items-center justify-center">
-                <div className="w-9 h-9 rounded-full border border-red-500/80 flex items-center justify-center">
-                  <div className="w-1.5 h-1.5 rounded-full bg-red-500" />
+          <div className="pointer-events-none fixed inset-0 flex items-center justify-center">
+            <div className="relative flex items-center justify-center">
+              {hud.isAds && hud.optic === 'acog_2x' ? (
+                <div className="relative w-44 h-44 flex items-center justify-center">
+                  <div className="absolute inset-0 rounded-full border-2 border-slate-950/90" />
+                  <div className="w-full h-[1px] bg-slate-950/75" />
+                  <div className="h-full w-[1px] bg-slate-950/75 absolute" />
+                  <div className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
                 </div>
-              </div>
-            ) : hud.isAds && hud.optic === 'red_dot' ? (
-              <div className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
-            ) : (
-              <div className="relative w-7 h-7 flex items-center justify-center">
-                <div className="absolute top-0 w-[2px] h-2 bg-white/90" />
-                <div className="absolute bottom-0 w-[2px] h-2 bg-white/90" />
-                <div className="absolute left-0 h-[2px] w-2 bg-white/90" />
-                <div className="absolute right-0 h-[2px] w-2 bg-white/90" />
-                <div className="w-1 h-1 rounded-full bg-amber-400" />
-              </div>
-            )}
+              ) : hud.isAds && hud.optic === 'holo' ? (
+                <div className="relative flex items-center justify-center">
+                  <div className="w-9 h-9 rounded-full border border-red-500/80 flex items-center justify-center">
+                    <div className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                  </div>
+                </div>
+              ) : hud.isAds && hud.optic === 'red_dot' ? (
+                <div className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
+              ) : (
+                <div className="relative w-7 h-7 flex items-center justify-center">
+                  <div className="absolute top-0 w-[2px] h-2 bg-white/90" />
+                  <div className="absolute bottom-0 w-[2px] h-2 bg-white/90" />
+                  <div className="absolute left-0 h-[2px] w-2 bg-white/90" />
+                  <div className="absolute right-0 h-[2px] w-2 bg-white/90" />
+                  <div className="w-1 h-1 rounded-full bg-amber-400" />
+                </div>
+              )}
 
-            {/* Hitmarker */}
-            {hud.hitMarkerType !== 'none' && (
-              <svg
-                viewBox="0 0 32 32"
-                className={`absolute w-8 h-8 pointer-events-none ${
-                  hud.hitMarkerType === 'headshot' || hud.hitMarkerType === 'kill'
-                    ? 'text-red-500'
-                    : 'text-white'
-                }`}
-              >
-                <line x1="5" y1="5" x2="11" y2="11" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-                <line x1="27" y1="5" x2="21" y2="11" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-                <line x1="5" y1="27" x2="11" y2="21" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-                <line x1="27" y1="27" x2="21" y2="21" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-              </svg>
-            )}
+              {/* Hitmarker */}
+              {hud.hitMarkerType !== 'none' && (
+                <svg
+                  viewBox="0 0 32 32"
+                  className={`absolute w-8 h-8 pointer-events-none ${
+                    hud.hitMarkerType === 'headshot' || hud.hitMarkerType === 'kill'
+                      ? 'text-red-500'
+                      : 'text-white'
+                  }`}
+                >
+                  <line x1="5" y1="5" x2="11" y2="11" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                  <line x1="27" y1="5" x2="21" y2="11" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                  <line x1="5" y1="27" x2="11" y2="21" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                  <line x1="27" y1="27" x2="21" y2="21" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                </svg>
+              )}
+            </div>
           </div>
         )}
 

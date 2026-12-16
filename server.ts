@@ -8,7 +8,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-type RoomMode = 'survival' | 'ar_duel';
+type RoomMode = 'survival' | 'pvp' | 'battle_royale' | 'ar_duel';
 
 interface ServerPlayer {
   id: string;
@@ -19,6 +19,7 @@ interface ServerPlayer {
   y: number;
   z: number;
   yaw: number;
+  crouching: boolean;
   hp: number;
   maxHp: number;
   armor: number;
@@ -50,12 +51,31 @@ interface RoomState {
   bestRound: number;
   waveStatus: 'combat' | 'intermission' | 'gameover';
   intermissionEndsAt: number;
+  zoneRadius: number;
+  zonePhase: number;
+  nextShrinkAt: number;
+  winnerName: string | null;
   players: Map<string, ServerPlayer>;
   enemies: Map<string, ServerEnemy>;
   sockets: Map<string, WebSocket>;
 }
 
 const rooms = new Map<string, RoomState>();
+
+const ARENA_SPAWN_RING: [number, number][] = [
+  [-16, -24],
+  [16, -24],
+  [-22, -4],
+  [22, -4],
+  [-18, 18],
+  [18, 18],
+  [0, -26],
+  [0, 24],
+];
+
+function maxPlayersForMode(mode: RoomMode): number {
+  return mode === 'pvp' || mode === 'battle_royale' ? 8 : 4;
+}
 
 function sanitizeName(raw: unknown): string {
   if (typeof raw !== 'string') return 'Operador';
@@ -73,6 +93,11 @@ function clampNum(val: unknown, min: number, max: number, fallback: number): num
   return Math.max(min, Math.min(max, n));
 }
 
+function parseMode(raw: unknown): RoomMode {
+  if (raw === 'ar_duel' || raw === 'pvp' || raw === 'battle_royale') return raw;
+  return 'survival';
+}
+
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -84,17 +109,6 @@ function generateRoomCode(): string {
   }
   return `SC${crypto.randomInt(100, 999)}`;
 }
-
-const ARENA_SPAWN_RING: [number, number][] = [
-  [-16, -24],
-  [16, -24],
-  [-22, -4],
-  [22, -4],
-  [-18, 18],
-  [18, 18],
-  [0, -26],
-  [0, 24],
-];
 
 function spawnWaveEnemies(room: RoomState, round: number) {
   room.enemies.clear();
@@ -165,27 +179,65 @@ function serializeRoom(room: RoomState) {
     bestRound: room.bestRound,
     waveStatus: room.waveStatus,
     intermissionEndsAt: room.intermissionEndsAt,
+    zoneRadius: room.zoneRadius,
+    zonePhase: room.zonePhase,
+    winnerName: room.winnerName,
     players: Array.from(room.players.values()),
     enemies: Array.from(room.enemies.values()),
   };
 }
 
+function createRoom(code: string, mode: RoomMode): RoomState {
+  const room: RoomState = {
+    code,
+    mode,
+    createdAt: Date.now(),
+    lastActivity: Date.now(),
+    round: 1,
+    bestRound: 1,
+    waveStatus: 'combat',
+    intermissionEndsAt: 0,
+    zoneRadius: 34,
+    zonePhase: 1,
+    nextShrinkAt: Date.now() + 25000,
+    winnerName: null,
+    players: new Map(),
+    enemies: new Map(),
+    sockets: new Map(),
+  };
+  if (mode === 'survival') {
+    spawnWaveEnemies(room, 1);
+  }
+  rooms.set(code, room);
+  return room;
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
+  app.use((_req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
   });
 
   app.get('/api/rooms', (_req, res) => {
-    const publicRooms = Array.from(rooms.values()).map((r) => ({
-      code: r.code,
-      mode: r.mode,
-      players: r.players.size,
-      round: r.round,
-      bestRound: r.bestRound,
-    }));
+    const publicRooms = Array.from(rooms.values())
+      .filter((r) => r.players.size > 0)
+      .map((r) => ({
+        code: r.code,
+        mode: r.mode,
+        players: r.players.size,
+        maxPlayers: maxPlayersForMode(r.mode),
+        round: r.round,
+        bestRound: r.bestRound,
+        playerNames: Array.from(r.players.values()).map((p) => p.name),
+      }));
     res.json({ rooms: publicRooms });
   });
 
@@ -203,7 +255,7 @@ async function startServer() {
 
   wss.on('connection', (ws) => {
     let joinedRoomCode: string | null = null;
-    let playerId: string = crypto.randomUUID();
+    const playerId: string = crypto.randomUUID();
 
     ws.on('message', (rawData) => {
       let msg: Record<string, unknown>;
@@ -215,57 +267,72 @@ async function startServer() {
 
       const type = typeof msg.type === 'string' ? msg.type : '';
 
-      if (type === 'join_room') {
-        const mode: RoomMode = msg.mode === 'ar_duel' ? 'ar_duel' : 'survival';
-        const requestedCode = sanitizeRoomCode(msg.roomCode);
-        const createNew = Boolean(msg.createNew) || !requestedCode;
-        const code = createNew ? requestedCode || generateRoomCode() : requestedCode;
+      if (type === 'ping') {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+        }
+        return;
+      }
 
-        let room = rooms.get(code);
-        if (!room) {
-          if (!createNew && requestedCode) {
-            ws.send(JSON.stringify({ type: 'error', message: 'Sala no encontrada. Verifica el código.' }));
+      if (type === 'join_room') {
+        const mode = parseMode(msg.mode);
+        const quickMatch = Boolean(msg.quickMatch);
+        const requestedCode = sanitizeRoomCode(msg.roomCode);
+        const createNew = Boolean(msg.createNew) || (!requestedCode && !quickMatch);
+
+        let room: RoomState | undefined;
+
+        if (quickMatch && !requestedCode) {
+          for (const candidate of rooms.values()) {
+            if (
+              candidate.mode === mode &&
+              candidate.players.size < maxPlayersForMode(mode) &&
+              candidate.waveStatus !== 'gameover'
+            ) {
+              room = candidate;
+              break;
+            }
+          }
+          if (!room) {
+            room = createRoom(generateRoomCode(), mode);
+          }
+        } else {
+          const code = createNew ? requestedCode || generateRoomCode() : requestedCode;
+          room = rooms.get(code);
+          if (!room) {
+            if (!createNew && requestedCode) {
+              ws.send(JSON.stringify({ type: 'error', message: 'Sala no encontrada. Verifica el código o usa Partida Rápida.' }));
+              return;
+            }
+            room = createRoom(code, mode);
+          } else if (room.mode !== mode) {
+            ws.send(JSON.stringify({ type: 'error', message: `Esa sala está en modo ${room.mode.toUpperCase()}.` }));
             return;
           }
-          room = {
-            code,
-            mode,
-            createdAt: Date.now(),
-            lastActivity: Date.now(),
-            round: 1,
-            bestRound: 1,
-            waveStatus: 'combat',
-            intermissionEndsAt: 0,
-            players: new Map(),
-            enemies: new Map(),
-            sockets: new Map(),
-          };
-          if (mode === 'survival') {
-            spawnWaveEnemies(room, 1);
-          }
-          rooms.set(code, room);
-        } else if (room.mode !== mode) {
-          ws.send(JSON.stringify({ type: 'error', message: 'Esa sala pertenece a otro modo de juego.' }));
-          return;
         }
 
-        if (room.players.size >= 4) {
-          ws.send(JSON.stringify({ type: 'error', message: 'La sala está llena (máximo 4 jugadores).' }));
+        if (room.players.size >= maxPlayersForMode(room.mode)) {
+          ws.send(JSON.stringify({ type: 'error', message: 'La sala está llena.' }));
           return;
         }
 
         joinedRoomCode = room.code;
         const maxHp = clampNum(msg.maxHp, 80, 350, 120);
         const maxArmor = clampNum(msg.maxArmor, 40, 300, 100);
+        const spawnPt = ARENA_SPAWN_RING[room.players.size % ARENA_SPAWN_RING.length];
+        const spawnX = room.mode === 'survival' ? (room.players.size - 1) * 2.2 : spawnPt[0];
+        const spawnZ = room.mode === 'survival' ? 14 : spawnPt[1];
+
         const player: ServerPlayer = {
           id: playerId,
           name: sanitizeName(msg.playerName),
           rpgClass: typeof msg.rpgClass === 'string' ? msg.rpgClass.slice(0, 20) : 'vanguardia',
           weaponId: typeof msg.weaponId === 'string' ? msg.weaponId.slice(0, 24) : 'mp5a3',
-          x: (room.players.size - 1) * 2.2,
+          x: spawnX,
           y: 1.68,
-          z: 14,
-          yaw: 0,
+          z: spawnZ,
+          yaw: room.mode === 'survival' ? 0 : Math.atan2(spawnX, spawnZ),
+          crouching: false,
           hp: maxHp,
           maxHp,
           armor: maxArmor,
@@ -303,18 +370,22 @@ async function startServer() {
         player.x = clampNum(msg.x, -45, 45, player.x);
         player.y = clampNum(msg.y, 0.5, 10, player.y);
         player.z = clampNum(msg.z, -45, 45, player.z);
-        player.yaw = clampNum(msg.yaw, -Math.PI * 4, Math.PI * 4, player.yaw);
+        player.yaw = clampNum(msg.yaw, -Math.PI * 8, Math.PI * 8, player.yaw);
+        player.crouching = Boolean(msg.crouching);
         if (typeof msg.weaponId === 'string') {
           player.weaponId = msg.weaponId.slice(0, 24);
         }
-        if (typeof msg.hp === 'number') {
-          player.hp = clampNum(msg.hp, 0, player.maxHp, player.hp);
-        }
-        if (typeof msg.armor === 'number') {
-          player.armor = clampNum(msg.armor, 0, player.maxArmor, player.armor);
-        }
-        if (typeof msg.alive === 'boolean') {
-          player.alive = msg.alive;
+        // In Co-op survival, client reports survival HP; in PvP/BR, server is authoritative on HP!
+        if (room.mode === 'survival') {
+          if (typeof msg.hp === 'number') {
+            player.hp = clampNum(msg.hp, 0, player.maxHp, player.hp);
+          }
+          if (typeof msg.armor === 'number') {
+            player.armor = clampNum(msg.armor, 0, player.maxArmor, player.armor);
+          }
+          if (typeof msg.alive === 'boolean') {
+            player.alive = msg.alive;
+          }
         }
 
         broadcast(
@@ -326,6 +397,7 @@ async function startServer() {
             y: player.y,
             z: player.z,
             yaw: player.yaw,
+            crouching: player.crouching,
             hp: player.hp,
             armor: player.armor,
             alive: player.alive,
@@ -345,6 +417,15 @@ async function startServer() {
           },
           playerId
         );
+      } else if (type === 'pickup_supply' && (room.mode === 'pvp' || room.mode === 'battle_royale')) {
+        if (!player.alive) return;
+        const kind = typeof msg.kind === 'string' ? msg.kind : 'medkit';
+        if (kind === 'medkit') {
+          player.hp = Math.min(player.maxHp, player.hp + 55);
+        } else if (kind === 'armor') {
+          player.armor = Math.min(player.maxArmor, player.armor + 65);
+        }
+        broadcast(room, { type: 'room_sync', room: serializeRoom(room) });
       } else if (type === 'enemy_hit' && room.mode === 'survival') {
         const enemyId = typeof msg.enemyId === 'string' ? msg.enemyId : '';
         const enemy = room.enemies.get(enemyId);
@@ -366,26 +447,28 @@ async function startServer() {
           attackerScore: player.score,
         });
 
-        // Check wave clear
         const anyAlive = Array.from(room.enemies.values()).some((e) => e.alive);
         if (!anyAlive && room.waveStatus === 'combat') {
           room.waveStatus = 'intermission';
           room.intermissionEndsAt = Date.now() + 5500;
-          // Revive downed teammates at round clear
           for (const p of room.players.values()) {
             p.alive = true;
             p.hp = Math.min(p.maxHp, Math.max(p.hp, Math.round(p.maxHp * 0.65)));
           }
           broadcast(room, { type: 'room_sync', room: serializeRoom(room) });
         }
-      } else if (type === 'team_skill' && room.mode === 'survival') {
+      } else if (type === 'team_skill') {
         const skill = typeof msg.skill === 'string' ? msg.skill : 'heal';
         if (skill === 'heal') {
-          for (const p of room.players.values()) {
-            if (p.alive) p.hp = Math.min(p.maxHp, p.hp + 60);
+          if (room.mode === 'survival') {
+            for (const p of room.players.values()) {
+              if (p.alive) p.hp = Math.min(p.maxHp, p.hp + 60);
+            }
+          } else if (player.alive) {
+            player.hp = Math.min(player.maxHp, player.hp + 45);
           }
-        } else if (skill === 'shield') {
-          player.armor = Math.min(player.maxArmor, player.armor + 80);
+        } else if (skill === 'shield' && player.alive) {
+          player.armor = Math.min(player.maxArmor, player.armor + 65);
         }
         broadcast(room, {
           type: 'skill_triggered',
@@ -394,26 +477,47 @@ async function startServer() {
           skill,
           players: Array.from(room.players.values()),
         });
-      } else if (type === 'restart_survival' && room.mode === 'survival') {
+      } else if (type === 'restart_survival') {
         room.round = 1;
+        room.zoneRadius = 34;
+        room.zonePhase = 1;
+        room.nextShrinkAt = Date.now() + 25000;
+        room.winnerName = null;
+        room.waveStatus = 'combat';
+        let idx = 0;
         for (const p of room.players.values()) {
+          const sp = ARENA_SPAWN_RING[idx % ARENA_SPAWN_RING.length];
+          if (room.mode !== 'survival') {
+            p.x = sp[0];
+            p.z = sp[1];
+          }
           p.alive = true;
           p.hp = p.maxHp;
           p.armor = p.maxArmor;
           p.kills = 0;
+          p.deaths = 0;
           p.score = 0;
+          p.respawnAt = 0;
+          idx++;
         }
-        spawnWaveEnemies(room, 1);
+        if (room.mode === 'survival') {
+          spawnWaveEnemies(room, 1);
+        }
         broadcast(room, { type: 'room_sync', room: serializeRoom(room) });
-      } else if (type === 'ar_hit' && room.mode === 'ar_duel') {
-        // Deduct damage from Friend's Armor (Blindaje) FIRST, then Health (Vida)!
+      } else if (
+        (type === 'ar_hit' || type === 'pvp_hit') &&
+        (room.mode === 'ar_duel' || room.mode === 'pvp' || room.mode === 'battle_royale')
+      ) {
+        if (!player.alive) return;
         const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
         const target =
           (targetId && room.players.get(targetId)) ||
-          Array.from(room.players.values()).find((p) => p.id !== playerId && p.alive);
-        if (!target || !target.alive) return;
+          (room.mode === 'ar_duel'
+            ? Array.from(room.players.values()).find((p) => p.id !== playerId && p.alive)
+            : undefined);
+        if (!target || !target.alive || target.id === playerId) return;
 
-        const rawDamage = clampNum(msg.damage, 5, 160, 28);
+        const rawDamage = clampNum(msg.damage, 5, 220, 28);
         const isHeadshot = Boolean(msg.isHeadshot);
         const armorPen = clampNum(msg.armorPen, 0.7, 1.5, 1.0);
         const totalDmg = Math.round(rawDamage * (isHeadshot ? 1.55 : 1.0));
@@ -421,8 +525,7 @@ async function startServer() {
         let armorLost = 0;
         let hpLost = 0;
         if (target.armor > 0) {
-          // Armor absorbs 75% of hit, while 25% + overflow penetrates to HP
-          const absorbed = Math.min(target.armor, Math.round(totalDmg * (0.78 / armorPen)));
+          const absorbed = Math.min(target.armor, Math.round(totalDmg * (0.75 / armorPen)));
           target.armor = Math.max(0, target.armor - absorbed);
           armorLost = absorbed;
           const remaining = Math.max(0, totalDmg - absorbed);
@@ -437,10 +540,18 @@ async function startServer() {
         if (target.hp <= 0) {
           target.alive = false;
           target.deaths += 1;
-          target.respawnAt = Date.now() + 3500;
+          target.respawnAt = room.mode === 'battle_royale' ? 0 : Date.now() + 3400;
           player.kills += 1;
           player.score += 250;
           eliminated = true;
+
+          if (room.mode === 'battle_royale') {
+            const alivePlayers = Array.from(room.players.values()).filter((p) => p.alive);
+            if (room.players.size >= 2 && alivePlayers.length === 1) {
+              room.waveStatus = 'gameover';
+              room.winnerName = alivePlayers[0].name;
+            }
+          }
         }
 
         broadcast(room, {
@@ -454,6 +565,8 @@ async function startServer() {
           isHeadshot,
           eliminated,
           players: Array.from(room.players.values()),
+          winnerName: room.winnerName,
+          waveStatus: room.waveStatus,
         });
       }
     });
@@ -472,7 +585,7 @@ async function startServer() {
     });
   });
 
-  // Periodic Room Tick (intermission progression, AR respawns, cleanup)
+  // Periodic Room Tick (intermissions, PvP respawns, BR shrinking storm zone)
   setInterval(() => {
     const now = Date.now();
     for (const [code, room] of rooms.entries()) {
@@ -493,10 +606,13 @@ async function startServer() {
             broadcast(room, { type: 'room_sync', room: serializeRoom(room) });
           }
         }
-      } else if (room.mode === 'ar_duel') {
+      } else if (room.mode === 'ar_duel' || room.mode === 'pvp') {
         let changed = false;
         for (const p of room.players.values()) {
           if (!p.alive && p.respawnAt > 0 && now >= p.respawnAt) {
+            const sp = ARENA_SPAWN_RING[crypto.randomInt(0, ARENA_SPAWN_RING.length)];
+            p.x = sp[0];
+            p.z = sp[1];
             p.alive = true;
             p.hp = p.maxHp;
             p.armor = p.maxArmor;
@@ -507,9 +623,37 @@ async function startServer() {
         if (changed) {
           broadcast(room, { type: 'room_sync', room: serializeRoom(room) });
         }
+      } else if (room.mode === 'battle_royale' && room.waveStatus === 'combat') {
+        let changed = false;
+        if (now >= room.nextShrinkAt && room.zoneRadius > 7) {
+          room.zoneRadius = Math.max(7, room.zoneRadius - 5);
+          room.zonePhase += 1;
+          room.nextShrinkAt = now + 18000;
+          changed = true;
+        }
+        for (const p of room.players.values()) {
+          if (!p.alive) continue;
+          const dist = Math.hypot(p.x, p.z);
+          if (dist > room.zoneRadius) {
+            p.hp = Math.max(0, p.hp - 4);
+            changed = true;
+            if (p.hp <= 0) {
+              p.alive = false;
+              p.deaths += 1;
+            }
+          }
+        }
+        if (changed) {
+          const alivePlayers = Array.from(room.players.values()).filter((p) => p.alive);
+          if (room.players.size >= 2 && alivePlayers.length === 1) {
+            room.waveStatus = 'gameover';
+            room.winnerName = alivePlayers[0].name;
+          }
+          broadcast(room, { type: 'room_sync', room: serializeRoom(room) });
+        }
       }
     }
-  }, 400);
+  }, 600);
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
