@@ -107,7 +107,7 @@ export function MainMenu({
                 className="flex-1 min-w-[200px] min-h-[44px] px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 <Camera className="w-4 h-4" />
-                <span>Cámara RA + Duelo Amigo</span>
+                <span>Cámara RA / VR 360° + PvP</span>
               </button>
             </div>
           </div>

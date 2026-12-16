@@ -691,7 +691,7 @@ export function SurvivalArena3D({
           if (hitEnemyId) {
             const ent = enemies.get(hitEnemyId);
             if (ent && ent.alive) {
-              const isHead = hit.object.userData?.hitZone === 'head';
+              const isHead = hit.object.userData?.hitbox === 'head';
               const finalDmg = Math.round(stats.damage * dmgMult * (isHead ? 1.85 : 1));
               applyEnemyDamage(ent, finalDmg, isHead);
             }
