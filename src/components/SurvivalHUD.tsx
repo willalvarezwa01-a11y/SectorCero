@@ -239,8 +239,8 @@ export function SurvivalHUD({
       ? `ring-2 ${selectedControl === id ? 'ring-amber-400 bg-amber-500/20' : 'ring-sky-400/70'} rounded-xl`
       : '';
 
-  // Minimap coordinate converter (world radius 34m -> 46px radar radius)
-  const radarScale = 44 / 36;
+  // Minimap coordinate converter (world radius ~80m -> 44px radar radius)
+  const radarScale = 44 / 82;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between select-none">
@@ -302,15 +302,18 @@ export function SurvivalHUD({
               <div
                 className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-sky-400/80 bg-sky-500/5"
                 style={{
-                  width: `${Math.max(14, hud.zoneRadius * 2 * radarScale)}px`,
-                  height: `${Math.max(14, hud.zoneRadius * 2 * radarScale)}px`,
+                  width: `${Math.max(12, Math.min(92, hud.zoneRadius * 2 * radarScale))}px`,
+                  height: `${Math.max(12, Math.min(92, hud.zoneRadius * 2 * radarScale))}px`,
                 }}
               />
             )}
             {hud.radarBlips.map((b, idx) => {
-              const rx = 47 + b.x * radarScale;
-              const rz = 47 + b.z * radarScale;
-              if (rx < 4 || rx > 90 || rz < 4 || rz > 90) return null;
+              const dx = b.x * radarScale;
+              const dz = b.z * radarScale;
+              const dist = Math.hypot(dx, dz);
+              const cap = 41;
+              const rx = 47 + (dist > cap ? (dx / dist) * cap : dx);
+              const rz = 47 + (dist > cap ? (dz / dist) * cap : dz);
               return (
                 <div
                   key={idx}

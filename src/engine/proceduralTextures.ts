@@ -42,6 +42,8 @@ export interface ProceduralTextureCache {
   buildingFacade: THREE.CanvasTexture;
   buildingBrick: THREE.CanvasTexture;
   skyscraperWindows: THREE.CanvasTexture;
+  grass: THREE.CanvasTexture;
+  dirtPath: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   camoTextures: Record<CamoId, THREE.CanvasTexture>;
   dispose: () => void;
@@ -327,13 +329,20 @@ export function createProceduralTextures(maxAnisotropy = 4): ProceduralTextureCa
       }
     }
     addNoise(ctx, 512, 512, 0.07, 2);
-    // Warm lit house windows (2x2 grid)
+    // Sunlit daytime reflective glass windows (2x2 grid)
     for (const wy of [80, 290]) {
       for (const wx of [75, 305]) {
         ctx.fillStyle = trimColor;
         ctx.fillRect(wx - 8, wy - 8, 146, 136);
-        ctx.fillStyle = '#fde68a';
+        ctx.fillStyle = '#7db4d8';
         ctx.fillRect(wx, wy, 130, 120);
+        ctx.fillStyle = 'rgba(255,255,255,0.34)';
+        ctx.beginPath();
+        ctx.moveTo(wx, wy);
+        ctx.lineTo(wx + 90, wy);
+        ctx.lineTo(wx, wy + 80);
+        ctx.closePath();
+        ctx.fill();
         // Window mullions
         ctx.fillStyle = trimColor;
         ctx.fillRect(wx + 62, wy, 6, 120);
@@ -343,29 +352,55 @@ export function createProceduralTextures(maxAnisotropy = 4): ProceduralTextureCa
     return track(configureColorTexture(new THREE.CanvasTexture(cvs), 1, 1, aniso));
   };
 
-  const buildingFacade = makeBuildingWall('#b8a58e', '#3c3228', false);
-  const buildingBrick = makeBuildingWall('#7e4636', '#282c34', true);
+  const buildingFacade = makeBuildingWall('#d6c6b2', '#3c3228', false);
+  const buildingBrick = makeBuildingWall('#9c5945', '#282c34', true);
 
-  // 13. Skyscraper Windows
+  // 13. Skyscraper Sunlit Curtain-Wall Windows
   const skyWinCanvas = document.createElement('canvas');
   skyWinCanvas.width = 256;
   skyWinCanvas.height = 512;
   const swCtx = skyWinCanvas.getContext('2d')!;
-  swCtx.fillStyle = '#0c1524';
+  swCtx.fillStyle = '#334d66';
   swCtx.fillRect(0, 0, 256, 512);
   for (let y = 12; y < 500; y += 22) {
     for (let x = 12; x < 244; x += 24) {
-      const lit = Math.random() > 0.42;
-      if (lit) {
-        swCtx.fillStyle = Math.random() > 0.25 ? '#fef3c7' : '#bae6fd';
-        swCtx.fillRect(x, y, 14, 12);
-      } else {
-        swCtx.fillStyle = '#152238';
-        swCtx.fillRect(x, y, 14, 12);
-      }
+      const bright = Math.random() > 0.35;
+      swCtx.fillStyle = bright ? '#93c5fd' : '#537ea8';
+      swCtx.fillRect(x, y, 14, 12);
     }
   }
   const skyscraperWindows = track(configureColorTexture(new THREE.CanvasTexture(skyWinCanvas), 2, 3, aniso));
+
+  // 13b. Lush Daytime Meadow Grass & Earth Path
+  const grassCanvas = document.createElement('canvas');
+  grassCanvas.width = 512;
+  grassCanvas.height = 512;
+  const grCtx = grassCanvas.getContext('2d')!;
+  grCtx.fillStyle = '#4d7c38';
+  grCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 140; i++) {
+    grCtx.fillStyle = i % 3 === 0 ? 'rgba(110, 162, 68, 0.25)' : i % 3 === 1 ? 'rgba(54, 98, 40, 0.28)' : 'rgba(136, 178, 82, 0.18)';
+    grCtx.beginPath();
+    grCtx.arc(Math.random() * 512, Math.random() * 512, 10 + Math.random() * 26, 0, Math.PI * 2);
+    grCtx.fill();
+  }
+  for (let i = 0; i < 900; i++) {
+    grCtx.fillStyle = i % 2 === 0 ? '#6aa349' : '#3a622a';
+    const gx = Math.random() * 512;
+    const gy = Math.random() * 512;
+    grCtx.fillRect(gx, gy, 2, 6);
+  }
+  addNoise(grCtx, 512, 512, 0.05, 2);
+  const grass = track(configureColorTexture(new THREE.CanvasTexture(grassCanvas), 18, 18, aniso));
+
+  const dirtCanvas = document.createElement('canvas');
+  dirtCanvas.width = 256;
+  dirtCanvas.height = 256;
+  const drCtx = dirtCanvas.getContext('2d')!;
+  drCtx.fillStyle = '#8b7355';
+  drCtx.fillRect(0, 0, 256, 256);
+  addNoise(drCtx, 256, 256, 0.12, 2);
+  const dirtPath = track(configureColorTexture(new THREE.CanvasTexture(dirtCanvas), 6, 6, aniso));
 
   // 14. Contact Shadow
   const csCanvas = document.createElement('canvas');
@@ -434,6 +469,8 @@ export function createProceduralTextures(maxAnisotropy = 4): ProceduralTextureCa
     buildingFacade,
     buildingBrick,
     skyscraperWindows,
+    grass,
+    dirtPath,
     contactShadow,
     camoTextures,
     dispose: () => {

@@ -6,6 +6,7 @@ import { audioSynth } from '../engine/audioSynth';
 import { buildEnemy3D, BuiltEnemy } from '../engine/enemyBuilder';
 import { ArenaCollider, buildSurvivalArenaScene } from '../engine/levelBuilder';
 import { createProceduralTextures } from '../engine/proceduralTextures';
+import { applyStudioEnvironment, createStudioRenderer, detectSoftwareWebGL } from '../engine/webglSetup';
 import { buildWeapon3D, BuiltWeapon } from '../engine/weaponBuilder';
 import { ArenaMode, EnemyRole, PlayerProgress, WeaponId } from '../types/game';
 import { MultiplayerClient, NetEnemy, NetPlayer, ServerEvent } from '../utils/multiplayerClient';
@@ -93,14 +94,14 @@ interface ExplosionVfx {
 }
 
 const ARENA_SPAWN_RING: [number, number][] = [
-  [-18, -24],
-  [18, -24],
-  [-24, -4],
-  [24, -4],
-  [-20, 20],
-  [20, 20],
-  [0, -26],
-  [0, 24],
+  [-26, -58],
+  [48, -54],
+  [-62, -4],
+  [62, -4],
+  [-42, 46],
+  [48, 48],
+  [0, -64],
+  [0, 62],
 ];
 
 const PVP_BOT_NAMES = [
@@ -115,12 +116,18 @@ const PVP_BOT_NAMES = [
 ];
 
 const SUPPLY_SPOTS: { kind: SupplyPickup['kind']; x: number; z: number }[] = [
-  { kind: 'medkit', x: -11, z: -11 },
-  { kind: 'armor', x: 11, z: -11 },
+  { kind: 'medkit', x: -16, z: -10 },
+  { kind: 'armor', x: 16, z: -10 },
   { kind: 'ammo', x: 0, z: 0 },
-  { kind: 'medkit', x: 12, z: 12 },
-  { kind: 'armor', x: -12, z: 12 },
-  { kind: 'ammo', x: 0, z: -18 },
+  { kind: 'medkit', x: 24, z: 22 },
+  { kind: 'armor', x: -24, z: 22 },
+  { kind: 'ammo', x: 0, z: -38 },
+  { kind: 'medkit', x: 46, z: -10 },
+  { kind: 'armor', x: -46, z: 0 },
+  { kind: 'ammo', x: 38, z: -42 },
+  { kind: 'medkit', x: -42, z: -42 },
+  { kind: 'armor', x: 38, z: 42 },
+  { kind: 'ammo', x: -12, z: 46 },
 ];
 
 function resolveCylinderColliders(
@@ -219,7 +226,7 @@ export function SurvivalArena3D({
     connected: false,
     connectedPlayers: [],
     projectedEntities: [],
-    zoneRadius: 34,
+    zoneRadius: 74,
     zonePhase: 1,
     outsideZone: false,
     winnerName: null,
@@ -234,28 +241,25 @@ export function SurvivalArena3D({
     const container = mountRef.current;
     if (!container) return;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    const isSoftwareGl = detectSoftwareWebGL();
     const isCoarse = window.matchMedia?.('(pointer: coarse)').matches;
-    renderer.shadowMap.enabled = !isCoarse;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const renderer = createStudioRenderer(isSoftwareGl);
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.shadowMap.enabled = !isSoftwareGl && !isCoarse;
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
+    const envTex = applyStudioEnvironment(renderer, scene);
     const camera = new THREE.PerspectiveCamera(
       72,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.08,
-      240
+      540
     );
     scene.add(camera);
 
     const textures = createProceduralTextures();
-    const arena = buildSurvivalArenaScene(scene, textures, !isCoarse);
+    const arena = buildSurvivalArenaScene(scene, textures, !isSoftwareGl && !isCoarse);
 
     // Battle Royale Shrinking Storm Barrier Visual
     const zoneWallGeo = new THREE.CylinderGeometry(1, 1, 22, 48, 1, true);
@@ -415,7 +419,7 @@ export function SurvivalArena3D({
     let round = 1;
     let waveStatus: 'combat' | 'intermission' | 'gameover' = 'combat';
     let offlineIntermissionTimer = 0;
-    let zoneRadius = 34;
+    let zoneRadius = 74;
     let zonePhase = 1;
     let offlineZoneShrinkTimer = 18;
     let offlineStormTick = 0;
@@ -556,7 +560,7 @@ export function SurvivalArena3D({
           isTitan ? `TITÁN RONDA ${waveRound}` : `JUGGERNAUT RONDA ${waveRound}`,
           isTitan ? 'boss_titan' : 'boss_juggernaut',
           0,
-          -24,
+          -56,
           bossHp,
           bossHp,
           false,
@@ -1289,7 +1293,7 @@ export function SurvivalArena3D({
         matchCredits = 180;
         waveStatus = 'combat';
         winnerName = null;
-        zoneRadius = 34;
+        zoneRadius = 74;
         zonePhase = 1;
         offlineZoneShrinkTimer = 18;
         killFeed.length = 0;
@@ -1472,10 +1476,10 @@ export function SurvivalArena3D({
       const outsideZone = arenaMode === 'battle_royale' && distFromCenter > zoneRadius;
       if (!isOnline && arenaMode === 'battle_royale' && waveStatus === 'combat') {
         offlineZoneShrinkTimer -= dt;
-        if (offlineZoneShrinkTimer <= 0 && zoneRadius > 6) {
-          zoneRadius = Math.max(6, zoneRadius - 5);
+        if (offlineZoneShrinkTimer <= 0 && zoneRadius > 10) {
+          zoneRadius = Math.max(10, zoneRadius - 12);
           zonePhase += 1;
-          offlineZoneShrinkTimer = 16;
+          offlineZoneShrinkTimer = 18;
           alertMessage = `¡ZONA SEGURA REDUCIDA A ${zoneRadius}m!`;
           alertTimer = 2.6;
         }
@@ -1791,7 +1795,7 @@ export function SurvivalArena3D({
           bot.muzzleFlashTimer -= dt;
           bot.built.muzzleFlash.visible = bot.muzzleFlashTimer > 0;
         }
-        if (bot.attackCooldown <= 0 && (targetIsBot || hp > 0) && dist < 34) {
+        if (bot.attackCooldown <= 0 && (targetIsBot || hp > 0) && dist < 56) {
           bot.attackCooldown = isBoss ? 0.95 : bot.isPvpBot ? 1.35 : bot.role === 'sniper' ? 2.4 : 1.55;
           bot.muzzleFlashTimer = 0.08;
           bot.built.muzzleFlash.visible = true;
@@ -1935,7 +1939,7 @@ export function SurvivalArena3D({
           const headWorld = new THREE.Vector3(bot.x, 2.02, bot.z);
           const toBot = headWorld.clone().sub(camera.position);
           const d = toBot.length();
-          if (d < 28 && toBot.dot(camForward) > 0.3) {
+          if (d < 46 && toBot.dot(camForward) > 0.3) {
             const proj = headWorld.project(camera);
             if (proj.z < 1) {
               projectedEntities.push({
@@ -2091,6 +2095,7 @@ export function SurvivalArena3D({
       pickupGeo.dispose();
       Object.values(pickupMats).forEach((m) => m.dispose());
       arena.dispose();
+      envTex.dispose();
       textures.dispose();
       tracerGeo.dispose();
       tracerMat.dispose();

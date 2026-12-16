@@ -5,9 +5,9 @@ export const MISSIONS: MissionDef[] = [
     id: 'mission_dockyard',
     order: 1,
     title: 'Operación Muelle Sur',
-    location: 'Puerto de Carga · Atardecer',
+    location: 'Puerto Costero · Mañana Soleada',
     briefing:
-      'Infiltración en la terminal portuaria. Despeja tres sectores entre contenedores, almacenes y vehículos hasta tomar la plataforma de mando.',
+      'Infiltración diurna en la terminal portuaria. Despeja tres sectores entre arboledas costeras, contenedores, barcos y vehículos hasta tomar la plataforma de mando.',
     recommendedLevel: 1,
     rewardCredits: 320,
     rewardXp: 150,
@@ -89,10 +89,10 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 'mission_refinery',
     order: 2,
-    title: 'Blackout en Refinería',
-    location: 'Planta Petroquímica · Noche',
+    title: 'Asalto en Refinería',
+    location: 'Valle Petroquímico · Mediodía Claro',
     briefing:
-      'Incursión nocturna bajo reflectores de sodio. Cuidado con los tiradores en pasarelas altas y los depósitos de combustible.',
+      'Incursión a plena luz del día en la planta del valle. Cuidado con los tiradores en pasarelas altas y los depósitos de combustible.',
     recommendedLevel: 2,
     rewardCredits: 460,
     rewardXp: 230,
@@ -291,7 +291,7 @@ export const MISSIONS: MissionDef[] = [
     id: 'mission_citadel',
     order: 4,
     title: 'Asalto a la Ciudadela',
-    location: 'Azotea Corporativa · Crepúsculo',
+    location: 'Azotea Corporativa · Mediodía Soleado',
     briefing:
       'Operación de alto riesgo en el helipuerto a 300 metros de altura. Enfrenta fuerzas de élite y destruye al Coronel Krauss.',
     recommendedLevel: 4,
@@ -407,9 +407,9 @@ export const MISSIONS: MissionDef[] = [
     id: 'mission_suburb',
     order: 5,
     title: 'Emboscada en Barrio Sur',
-    location: 'Distrito Residencial · Medianoche',
+    location: 'Avenida Residencial · Tarde Soleada',
     briefing:
-      'Patrullas policiales interceptadas entre casas residenciales y barricadas nocturnas. Avanza por la avenida y neutraliza al Comandante Vex.',
+      'Combate táctico entre casas ajardinadas, arboledas, patrullas policiales y barricadas a plena luz del día.',
     recommendedLevel: 5,
     rewardCredits: 1180,
     rewardXp: 640,
@@ -526,7 +526,7 @@ export const MISSIONS: MissionDef[] = [
     id: 'mission_bunker',
     order: 6,
     title: 'Fortaleza del Valle Alpino',
-    location: 'Base Blindada de Montaña · Tormenta',
+    location: 'Valle de Montaña · Día Despejado',
     briefing:
       'Asalto final al búnker nevado de alta montaña. Atraviesa las torres de vigilancia y destruye al General Kronos en su Exotraje Titán MK-IV.',
     recommendedLevel: 6,

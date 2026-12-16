@@ -30,7 +30,13 @@ import { buildEnemy3D, BuiltEnemy } from '../engine/enemyBuilder';
 import { createProceduralTextures } from '../engine/proceduralTextures';
 import { buildWeapon3D, BuiltWeapon } from '../engine/weaponBuilder';
 import { PlayerProgress, WeaponId } from '../types/game';
-import { MultiplayerClient, NetPlayer, ServerEvent } from '../utils/multiplayerClient';
+import {
+  fetchPublicRooms,
+  MultiplayerClient,
+  NetPlayer,
+  PublicRoomSummary,
+  ServerEvent,
+} from '../utils/multiplayerClient';
 import { getShortWeaponName } from './MissionHUD';
 
 interface ARCameraModeProps {
@@ -156,16 +162,30 @@ export function ARCameraMode({
 
   const [pvpRoomInput, setPvpRoomInput] = useState('');
   const [pvpRoomCode, setPvpRoomCode] = useState<string | null>(null);
+  const [pvpStatus, setPvpStatus] = useState<'idle' | 'connecting' | 'connected' | 'error'>('idle');
+  const [pvpError, setPvpError] = useState<string | null>(null);
+  const [publicArRooms, setPublicArRooms] = useState<PublicRoomSummary[]>([]);
+  const [practiceBotOn, setPracticeBotOn] = useState(true);
+  const practiceBotOnRef = useRef(true);
+  practiceBotOnRef.current = practiceBotOn;
+  const [practiceHits, setPracticeHits] = useState(0);
   const [myId, setMyId] = useState('');
   const [pvpPlayers, setPvpPlayers] = useState<NetPlayer[]>([]);
-  const [duelFeed, setDuelFeed] = useState<string>('Crea o únete a una sala para iniciar el duelo.');
+  const [duelFeed, setDuelFeed] = useState<string>('Sala lista. Apunta y dispara.');
   const [damageFlash, setDamageFlash] = useState(0);
   const [hitMarker, setHitMarker] = useState<'none' | 'normal' | 'headshot' | 'kill'>('none');
   const [copied, setCopied] = useState(false);
+  const [stickOffset, setStickOffset] = useState({ x: 0, y: 0 });
 
   const startRoundActionRef = useRef<(() => void) | null>(null);
   const stopRoundActionRef = useRef<(() => void) | null>(null);
   const setFiringActionRef = useRef<((firing: boolean) => void) | null>(null);
+  const setMoveStickRef = useRef<((dx: number, dy: number) => void) | null>(null);
+  const stickPointerRef = useRef<{ id: number | null; cx: number; cy: number }>({
+    id: null,
+    cx: 0,
+    cy: 0,
+  });
   const nudgeAimActionRef = useRef<((dx: number, dy: number) => void) | null>(null);
   const recenterGyroActionRef = useRef<(() => void) | null>(null);
   const toggleFloorLockActionRef = useRef<(() => void) | null>(null);
@@ -332,15 +352,15 @@ export function ARCameraMode({
     arFloorGroup.position.y = -1.42;
     scene.add(arFloorGroup);
 
-    // 2. Full 360° VR Tactical Holodeck Arena (shown seamlessly whenever camera is unavailable!)
+    // 2. Full 360° Sunlit Daytime VR Tactical Valley (shown seamlessly whenever camera is unavailable!)
     const vrArenaGroup = new THREE.Group();
     const vrGeos: THREE.BufferGeometry[] = [];
     const vrMats: THREE.Material[] = [];
 
     const vrFloorMat = new THREE.MeshStandardMaterial({
-      map: textures.asphalt,
-      roughness: 0.8,
-      metalness: 0.12,
+      map: textures.grass,
+      roughness: 0.9,
+      metalness: 0.03,
     });
     const vrWallMat = new THREE.MeshStandardMaterial({
       map: textures.concrete,
@@ -356,37 +376,40 @@ export function ARCameraMode({
       map: textures.woodCrate,
       roughness: 0.82,
     });
+    const vrTrunkMat = new THREE.MeshStandardMaterial({ color: 0x593e25, roughness: 0.9 });
+    const vrLeafMat = new THREE.MeshStandardMaterial({ color: 0x3b7a2c, roughness: 0.84 });
     const vrNeonMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-    vrMats.push(vrFloorMat, vrWallMat, vrCrateMat, vrWoodMat, vrNeonMat);
+    vrMats.push(vrFloorMat, vrWallMat, vrCrateMat, vrWoodMat, vrTrunkMat, vrLeafMat, vrNeonMat);
 
-    const vrFloorGeo = new THREE.CircleGeometry(18, 48);
+    const vrFloorGeo = new THREE.CircleGeometry(46, 48);
     vrFloorGeo.rotateX(-Math.PI / 2);
     vrGeos.push(vrFloorGeo);
     const vrFloorMesh = new THREE.Mesh(vrFloorGeo, vrFloorMat);
     vrArenaGroup.add(vrFloorMesh);
 
-    const vrRingGeo = new THREE.RingGeometry(7.6, 7.85, 48);
+    const vrRingGeo = new THREE.RingGeometry(8.5, 8.8, 48);
     vrRingGeo.rotateX(-Math.PI / 2);
     vrGeos.push(vrRingGeo);
     const vrZoneRing = new THREE.Mesh(vrRingGeo, vrNeonMat);
     vrZoneRing.position.y = 0.02;
     vrArenaGroup.add(vrZoneRing);
 
-    // 12 perimeter tactical pillars around the 360° VR arena
-    const pillarGeo = new THREE.BoxGeometry(1.1, 4.6, 1.1);
-    const stripGeo = new THREE.BoxGeometry(1.14, 0.14, 1.14);
-    vrGeos.push(pillarGeo, stripGeo);
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * Math.PI * 2;
-      const px = Math.cos(ang) * 12.5;
-      const pz = Math.sin(ang) * 12.5;
-      const pillar = new THREE.Mesh(pillarGeo, vrWallMat);
-      pillar.position.set(px, 2.3, pz);
-      pillar.lookAt(0, 2.3, 0);
-      const strip = new THREE.Mesh(stripGeo, vrNeonMat);
-      strip.position.set(px, 4.1, pz);
-      strip.lookAt(0, 4.1, 0);
-      vrArenaGroup.add(pillar, strip);
+    // Trees & natural perimeter around the sunlit 360° VR valley
+    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.36, 2.8, 8);
+    const crownGeo = new THREE.DodecahedronGeometry(1.8, 1);
+    const hillGeo = new THREE.ConeGeometry(8, 7, 7);
+    vrGeos.push(trunkGeo, crownGeo, hillGeo);
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
+      const px = Math.cos(ang) * (15 + (i % 3) * 3.5);
+      const pz = Math.sin(ang) * (15 + (i % 3) * 3.5);
+      const trunk = new THREE.Mesh(trunkGeo, vrTrunkMat);
+      trunk.position.set(px, 1.4, pz);
+      const crown = new THREE.Mesh(crownGeo, vrLeafMat);
+      crown.position.set(px, 3.6, pz);
+      const hill = new THREE.Mesh(hillGeo, vrLeafMat);
+      hill.position.set(Math.cos(ang) * 34, 3.2, Math.sin(ang) * 34);
+      vrArenaGroup.add(trunk, crown, hill);
     }
 
     // Tactical VR cover barriers & crates around the player
@@ -401,10 +424,10 @@ export function ARCameraMode({
       vrShootableObstacles.push(mesh);
     }
 
-    // Subtle dome ceiling ring
-    const domeGeo = new THREE.SphereGeometry(28, 24, 16);
+    // Bright Daytime Sky Dome for VR mode
+    const domeGeo = new THREE.SphereGeometry(68, 24, 16);
     const domeMat = new THREE.MeshBasicMaterial({
-      color: 0x0b1220,
+      color: 0x7bc4f2,
       side: THREE.BackSide,
     });
     vrGeos.push(domeGeo);
@@ -437,12 +460,13 @@ export function ARCameraMode({
     let muzzleFlash: THREE.Mesh | null = null;
     let muzzleLight: THREE.PointLight | null = null;
 
+    // Relaxed hipfire carry when !ads (lower and tucked right so it is NOT permanently aiming!)
     const getWeaponBaseOffset = (ads: boolean) => {
       const portrait = container.clientWidth < container.clientHeight;
       if (ads) return new THREE.Vector3(0, -0.155, portrait ? -0.34 : -0.3);
       return portrait
-        ? new THREE.Vector3(0.13, -0.24, -0.44)
-        : new THREE.Vector3(0.22, -0.22, -0.42);
+        ? new THREE.Vector3(0.2, -0.31, -0.45)
+        : new THREE.Vector3(0.29, -0.28, -0.44);
     };
 
     const mountWeapon = (slot: WeaponSlot) => {
@@ -598,24 +622,35 @@ export function ARCameraMode({
       rebuildNpcMeshes();
     };
 
-    // 3D Avatar for Duelo Amigo in VR fallback (when camera is unavailable)
-    let vrFriendAvatar: { id: string; built: BuiltEnemy; meshes: THREE.Object3D[]; hitFlash: number } | null = null;
+    // 3D Rival / Practice Bot in Duelo Amigo (renders live friend in VR OR Bot de Práctica RA while waiting!)
+    let vrFriendAvatar: { id: string; built: BuiltEnemy; meshes: THREE.Object3D[]; hitFlash: number; hp: number } | null = null;
+    let practiceBotAngle = 0;
     const ensureVrFriendAvatar = (friend: NetPlayer | undefined) => {
-      if (!friend || !friend.alive || subModeRef.current !== 'friend_pvp' || cameraReadyRef.current) {
+      const showFriend = Boolean(friend && friend.alive && subModeRef.current === 'friend_pvp' && !cameraReadyRef.current);
+      const showPracticeBot = Boolean(
+        !friend &&
+          subModeRef.current === 'friend_pvp' &&
+          Boolean(pvpRoomCodeRef.current) &&
+          practiceBotOnRef.current
+      );
+
+      if (!showFriend && !showPracticeBot) {
         if (vrFriendAvatar) {
           vrFriendAvatar.built.root.visible = false;
         }
         return;
       }
-      if (!vrFriendAvatar || vrFriendAvatar.id !== friend.id) {
+
+      const targetId = showFriend && friend ? friend.id : 'ar_practice_bot';
+      if (!vrFriendAvatar || vrFriendAvatar.id !== targetId) {
         if (vrFriendAvatar) {
           scene.remove(vrFriendAvatar.built.root);
           vrFriendAvatar.built.dispose();
         }
-        const built = buildEnemy3D(friend.id, 'assault', textures, 'citadel_rooftop');
-        built.hitMaterials.forEach((m) => m.color.setHex(0xef4444));
-        built.root.position.set(0, currentFloorY, -5.5);
-        built.root.lookAt(0, currentFloorY, 0);
+        const built = buildEnemy3D(targetId, 'assault', textures, 'citadel_rooftop');
+        built.hitMaterials.forEach((m) => m.color.setHex(showFriend ? 0xef4444 : 0x38bdf8));
+        built.root.position.set(0, currentFloorY, -5.2);
+        built.root.lookAt(camera.position.x, currentFloorY, camera.position.z);
         scene.add(built.root);
         const meshes: THREE.Object3D[] = [];
         built.root.traverse((obj) => {
@@ -623,7 +658,7 @@ export function ARCameraMode({
             meshes.push(obj);
           }
         });
-        vrFriendAvatar = { id: friend.id, built, meshes, hitFlash: 0 };
+        vrFriendAvatar = { id: targetId, built, meshes, hitFlash: 0, hp: 100 };
       }
       vrFriendAvatar.built.root.visible = true;
       vrFriendAvatar.built.root.position.y = currentFloorY;
@@ -815,37 +850,64 @@ export function ARCameraMode({
       if (builtWeapon) builtWeapon.muzzlePoint.getWorldPosition(muzzlePos);
 
       if (subModeRef.current === 'friend_pvp') {
-        const aimEnd = new THREE.Vector3(0, 0, -7).applyQuaternion(camera.quaternion);
+        const aimEnd = camera.position
+          .clone()
+          .add(new THREE.Vector3(0, 0, -14).applyQuaternion(camera.quaternion));
         spawnTracer(muzzlePos, aimEnd);
+
         const enemyFriend = pvpPlayersRef.current.find((p) => p.id !== myIdRef.current && p.alive);
-        if (mpClientRef.current && pvpRoomCodeRef.current && enemyFriend) {
-          let hitConfirmed = false;
-          let isHeadshot = false;
-          if (cameraReadyRef.current && videoRef.current) {
-            const lock = scanner.scoreCrosshairTarget(videoRef.current, calibratedRgbRef.current);
-            hitConfirmed = lock.locked;
-            isHeadshot = lock.isHeadshot;
-          } else if (vrFriendAvatar && vrFriendAvatar.built.root.visible) {
-            const rDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
-            raycaster.set(camera.position, rDir);
-            const hits = raycaster.intersectObjects(vrFriendAvatar.meshes, false);
-            if (hits.length > 0) {
-              hitConfirmed = true;
-              isHeadshot = hits[0].object.userData?.hitbox === 'head';
-              vrFriendAvatar.hitFlash = 0.14;
+        if (vrFriendAvatar && vrFriendAvatar.built.root.visible) {
+          const rDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+          raycaster.set(camera.position, rDir);
+          const hits = raycaster.intersectObjects(vrFriendAvatar.meshes, false);
+          if (hits.length > 0) {
+            const isHeadshot = hits[0].object.userData?.hitbox === 'head';
+            vrFriendAvatar.hitFlash = 0.14;
+            if (enemyFriend && mpClientRef.current && pvpRoomCodeRef.current) {
+              mpClientRef.current.send({
+                type: 'ar_hit',
+                targetId: enemyFriend.id,
+                damage: stats.damage,
+                isHeadshot,
+                armorPen: stats.armorPenetration,
+              });
+            } else {
+              vrFriendAvatar.hp -= Math.round(stats.damage * (isHeadshot ? 1.6 : 1));
+              setPracticeHits((h) => h + 1);
+              if (vrFriendAvatar.hp <= 0) {
+                vrFriendAvatar.hp = 100;
+                onSaveRewards(20, 25);
+                setDuelFeed('¡Bot de práctica abatido! Reapareciendo...');
+                setHitMarker('kill');
+                audioSynth.playHitConfirm(true, true);
+              } else {
+                setHitMarker(isHeadshot ? 'headshot' : 'normal');
+                audioSynth.playHitConfirm(isHeadshot, false);
+              }
+              window.setTimeout(() => setHitMarker('none'), 160);
+              return;
             }
+            setHitMarker(isHeadshot ? 'headshot' : 'normal');
+            window.setTimeout(() => setHitMarker('none'), 160);
+            audioSynth.playHitConfirm(isHeadshot);
+            return;
           }
+        }
+
+        if (mpClientRef.current && pvpRoomCodeRef.current && enemyFriend && cameraReadyRef.current && videoRef.current) {
+          const lock = scanner.scoreCrosshairTarget(videoRef.current, calibratedRgbRef.current);
+          const hitConfirmed = lock.locked || lock.confidence >= 0.28;
           if (hitConfirmed) {
             mpClientRef.current.send({
               type: 'ar_hit',
               targetId: enemyFriend.id,
               damage: stats.damage,
-              isHeadshot,
+              isHeadshot: lock.isHeadshot,
               armorPen: stats.armorPenetration,
             });
-            setHitMarker(isHeadshot ? 'headshot' : 'normal');
+            setHitMarker(lock.isHeadshot ? 'headshot' : 'normal');
             window.setTimeout(() => setHitMarker('none'), 160);
-            audioSynth.playHitConfirm(isHeadshot);
+            audioSynth.playHitConfirm(lock.isHeadshot);
           }
         }
       } else if (stats.isExplosive) {
@@ -963,12 +1025,18 @@ export function ARCameraMode({
     let scanAccum = 0;
     let uiAccum = 0;
 
+    const vrMoveStick = { x: 0, y: 0 };
+    setMoveStickRef.current = (dx, dy) => {
+      vrMoveStick.x = dx;
+      vrMoveStick.y = dy;
+    };
+
     const tick = (now: number) => {
       animId = requestAnimationFrame(tick);
       const dt = Math.min(0.05, (now - prev) / 1000);
       prev = now;
 
-      // Toggle Real Camera AR floor vs Full 360° VR Tactical Arena
+      // Toggle Real Camera AR floor vs Full 360° VR Tactical Valley
       const isCamLive = cameraReadyRef.current;
       vrArenaGroup.visible = !isCamLive;
       arFloorGroup.visible = isCamLive && subModeRef.current === 'solo_cover';
@@ -977,6 +1045,18 @@ export function ARCameraMode({
       camera.rotation.order = 'YXZ';
       camera.rotation.y = gyroYaw + dragYaw;
       camera.rotation.x = THREE.MathUtils.clamp(gyroPitch + dragPitch + recoilPitch, -0.9, 0.9);
+
+      // Walk around in VR 360° mode with virtual joystick
+      if (!isCamLive && (Math.abs(vrMoveStick.x) > 0.05 || Math.abs(vrMoveStick.y) > 0.05)) {
+        const yawAngle = camera.rotation.y;
+        const speed = 4.6 * dt;
+        const dx = (-Math.sin(yawAngle) * vrMoveStick.y + Math.cos(yawAngle) * vrMoveStick.x) * speed;
+        const dz = (-Math.cos(yawAngle) * vrMoveStick.y - Math.sin(yawAngle) * vrMoveStick.x) * speed;
+        camera.position.x = THREE.MathUtils.clamp(camera.position.x + dx, -11, 11);
+        camera.position.z = THREE.MathUtils.clamp(camera.position.z + dz, -11, 11);
+      } else if (isCamLive) {
+        camera.position.set(0, 0, 0);
+      }
 
       const targetFov = isAdsRef.current
         ? slotStats[activeSlotRef.current].adsFov
@@ -991,12 +1071,18 @@ export function ARCameraMode({
       recoilPitch = THREE.MathUtils.lerp(recoilPitch, 0, Math.min(1, dt * 11));
       kickZ = THREE.MathUtils.lerp(kickZ, 0, Math.min(1, dt * 14));
       if (builtWeapon) {
+        const aimingOrFiring = isAdsRef.current || isFiring || flashTimer > 0;
         const target = getWeaponBaseOffset(isAdsRef.current);
         if (!isAdsRef.current) {
           target.y += Math.sin(now * 0.0022) * 0.004;
         }
         builtWeapon.root.position.lerp(target, Math.min(1, dt * 13));
         builtWeapon.root.position.z += kickZ;
+        // Relaxed hipfire angle when not aiming so weapon is never stuck in permanent aim!
+        const targetRotX = aimingOrFiring ? 0 : -0.07;
+        const targetRotY = aimingOrFiring ? 0 : 0.08;
+        builtWeapon.root.rotation.x = THREE.MathUtils.lerp(builtWeapon.root.rotation.x, targetRotX, Math.min(1, dt * 12));
+        builtWeapon.root.rotation.y = THREE.MathUtils.lerp(builtWeapon.root.rotation.y, targetRotY, Math.min(1, dt * 12));
       }
 
       if (flashTimer > 0) {
@@ -1027,35 +1113,36 @@ export function ARCameraMode({
       scanAccum += dt;
       if (scanAccum >= 0.1 && videoRef.current && isCamLive) {
         scanAccum = 0;
-        const { floor, obstacles: obs } = scanner.analyzeEnvironment(
-          videoRef.current,
-          camera.rotation.x,
-          camera.fov
-        );
-        setFloorInfo(floor);
-        setObstacles(obs);
-        latestObstacles = obs;
-        syncOccluders(obs);
-
-        if (!floorLockedRef.current && floor.detected && floor.confidence >= 0.32) {
-          currentFloorY = THREE.MathUtils.clamp(
-            THREE.MathUtils.lerp(currentFloorY, floor.floorWorldY, 0.14),
-            -1.85,
-            -0.95
+        if (subModeRef.current === 'solo_cover') {
+          const { floor, obstacles: obs } = scanner.analyzeEnvironment(
+            videoRef.current,
+            camera.rotation.x,
+            camera.fov
           );
-        }
-        arFloorGroup.position.y = currentFloorY;
-        floorRingMat.opacity = roundStartedRef.current ? 0.35 : 0.72;
-        gridMats.forEach((m) => {
-          m.opacity = roundStartedRef.current ? 0.16 : 0.34;
-        });
+          setFloorInfo(floor);
+          setObstacles(obs);
+          latestObstacles = obs;
+          syncOccluders(obs);
 
-        if (floor.detected && !hasGyroData && dragPointerId === null) {
-          dragYaw = Math.max(-1.2, Math.min(1.2, dragYaw - floor.panDeltaX * 0.9));
-          dragPitch = Math.max(-0.5, Math.min(0.5, dragPitch + floor.panDeltaY * 0.6));
-        }
+          if (!floorLockedRef.current && floor.detected && floor.confidence >= 0.32) {
+            currentFloorY = THREE.MathUtils.clamp(
+              THREE.MathUtils.lerp(currentFloorY, floor.floorWorldY, 0.14),
+              -1.85,
+              -0.95
+            );
+          }
+          arFloorGroup.position.y = currentFloorY;
+          floorRingMat.opacity = roundStartedRef.current ? 0.35 : 0.72;
+          gridMats.forEach((m) => {
+            m.opacity = roundStartedRef.current ? 0.16 : 0.34;
+          });
 
-        if (subModeRef.current === 'friend_pvp') {
+          if (floor.detected && !hasGyroData && dragPointerId === null) {
+            dragYaw = Math.max(-1.2, Math.min(1.2, dragYaw - floor.panDeltaX * 0.9));
+            dragPitch = Math.max(-0.5, Math.min(0.5, dragPitch + floor.panDeltaY * 0.6));
+          }
+        } else if (isAdsRef.current || isFiring) {
+          // Only scan for target lock when player deliberately aims or shoots (never constant forced aiming!)
           setLockInfo(scanner.scoreCrosshairTarget(videoRef.current, calibratedRgbRef.current));
         }
       } else if (!isCamLive) {
@@ -1253,6 +1340,16 @@ export function ARCameraMode({
       const enemyFriendNow = pvpPlayersRef.current.find((p) => p.id !== myIdRef.current && p.alive);
       ensureVrFriendAvatar(enemyFriendNow);
       if (vrFriendAvatar && vrFriendAvatar.built.root.visible) {
+        if (!enemyFriendNow && practiceBotOnRef.current) {
+          practiceBotAngle += dt * 0.65;
+          const bx = Math.sin(practiceBotAngle) * 2.2;
+          const bz = -(4.2 + Math.cos(practiceBotAngle * 1.4) * 1.1);
+          vrFriendAvatar.built.root.position.set(bx, currentFloorY, bz);
+          vrFriendAvatar.built.root.lookAt(camera.position.x, currentFloorY, camera.position.z);
+          const sw = Math.sin(practiceBotAngle * 9) * 0.4;
+          vrFriendAvatar.built.leftLeg.rotation.x = sw;
+          vrFriendAvatar.built.rightLeg.rotation.x = -sw;
+        }
         if (vrFriendAvatar.hitFlash > 0) {
           vrFriendAvatar.hitFlash -= dt;
           vrFriendAvatar.built.hitMaterials.forEach((m) => m.emissive.setHex(0xffffff));
@@ -1301,17 +1398,51 @@ export function ARCameraMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const connectFriendDuel = (code: string, createNew: boolean) => {
+  const refreshArRooms = useCallback(() => {
+    fetchPublicRooms(progress.serverUrl).then((list) => {
+      setPublicArRooms(list.filter((r) => r.mode === 'ar_duel'));
+    });
+  }, [progress.serverUrl]);
+
+  useEffect(() => {
+    if (subMode === 'friend_pvp' && !pvpRoomCode) {
+      refreshArRooms();
+      const timer = window.setInterval(refreshArRooms, 4000);
+      return () => window.clearInterval(timer);
+    }
+  }, [subMode, pvpRoomCode, refreshArRooms]);
+
+  const connectFriendDuel = (code: string, createNew: boolean, quickMatch = false) => {
     mpClientRef.current?.disconnect();
+    setPvpStatus('connecting');
+    setPvpError(null);
+    setIsAds(false);
+
     const client = new MultiplayerClient();
     mpClientRef.current = client;
 
+    client.onStatus((conn) => {
+      if (conn) {
+        setPvpStatus((prev) => (prev === 'connecting' ? 'connecting' : prev));
+      } else {
+        setPvpStatus((prev) => {
+          if (prev === 'connecting') {
+            setPvpError('No se pudo conectar al servidor. Revisa tu conexión o la URL.');
+            return 'error';
+          }
+          return prev;
+        });
+      }
+    });
+
     client.onEvent((evt: ServerEvent) => {
       if (evt.type === 'joined') {
+        setPvpStatus('connected');
+        setPvpError(null);
         setMyId(evt.playerId);
         setPvpRoomCode(evt.room.code);
         setPvpPlayers(evt.room.players);
-        setDuelFeed(`Sala RA ${evt.room.code} lista. Apunta a tu amigo y dispara.`);
+        setDuelFeed(`Sala RA ${evt.room.code} lista. Comparte el código o practica con el Bot RA.`);
       } else if (evt.type === 'room_sync') {
         setPvpPlayers(evt.room.players);
       } else if (evt.type === 'ar_damage_event') {
@@ -1333,6 +1464,8 @@ export function ARCameraMode({
           );
         }
       } else if (evt.type === 'error') {
+        setPvpStatus('error');
+        setPvpError(evt.message);
         setDuelFeed(evt.message);
       }
     });
@@ -1341,6 +1474,7 @@ export function ARCameraMode({
       mode: 'ar_duel',
       roomCode: code,
       createNew,
+      quickMatch,
       playerName: progress.playerName,
       rpgClass: progress.rpgClass,
       weaponId: progress.primaryWeapon,
@@ -1557,7 +1691,10 @@ export function ARCameraMode({
             <div className="pointer-events-auto flex items-center gap-1 bg-[#090b0f]/88 border border-white/15 p-1 rounded-lg">
               <button
                 type="button"
-                onClick={() => setSubMode('solo_cover')}
+                onClick={() => {
+                  setIsAds(false);
+                  setSubMode('solo_cover');
+                }}
                 className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
                   subMode === 'solo_cover'
                     ? 'bg-amber-500 text-slate-950'
@@ -1569,6 +1706,7 @@ export function ARCameraMode({
               <button
                 type="button"
                 onClick={() => {
+                  setIsAds(false);
                   stopRoundActionRef.current?.();
                   setSubMode('friend_pvp');
                 }}
@@ -1597,6 +1735,92 @@ export function ARCameraMode({
               </div>
             )}
           </div>
+
+          {/* Active Friend Duel Top Status Bar (never blocks center screen!) */}
+          {subMode === 'friend_pvp' && pvpRoomCode && (
+            <div className="pointer-events-auto max-w-md mx-auto w-full rounded-xl bg-[#090b0f]/88 border border-sky-500/45 px-3 py-2 flex flex-col gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(pvpRoomCode).catch(() => {});
+                    setCopied(true);
+                    window.setTimeout(() => setCopied(false), 1600);
+                  }}
+                  className="inline-flex items-center gap-1 font-mono-num font-bold text-sky-300 cursor-pointer"
+                >
+                  <span>SALA {pvpRoomCode}</span>
+                  {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                </button>
+                <span className="text-slate-300 font-mono-num text-[11px]">
+                  ({pvpPlayers.length}/4): {pvpPlayers.map((p) => p.name).join(', ') || progress.playerName}
+                </span>
+                <div className="flex items-center gap-1">
+                  {!friendPlayer && (
+                    <button
+                      type="button"
+                      onClick={() => setPracticeBotOn((v) => !v)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                        practiceBotOn
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                          : 'bg-slate-800 text-slate-300 border-white/15'
+                      }`}
+                    >
+                      {practiceBotOn ? `Bot RA (${practiceHits}B)` : 'Bot OFF'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      mpClientRef.current?.disconnect();
+                      setPvpRoomCode(null);
+                      setPvpPlayers([]);
+                      setPvpStatus('idle');
+                    }}
+                    className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-semibold cursor-pointer"
+                  >
+                    Salir Sala
+                  </button>
+                </div>
+              </div>
+              {friendPlayer ? (
+                <div className="flex flex-col gap-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-white">
+                    <span>Rival: {friendPlayer.name}</span>
+                    <span className="font-mono-num">
+                      {friendPlayer.hp} HP · {friendPlayer.armor} BLIND
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="h-1.5 bg-slate-800 rounded-sm overflow-hidden">
+                      <div
+                        className="h-full bg-red-500"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, (friendPlayer.hp / friendPlayer.maxHp) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="h-1.5 bg-slate-800 rounded-sm overflow-hidden">
+                      <div
+                        className="h-full bg-sky-400"
+                        style={{
+                          width: `${Math.max(
+                            0,
+                            Math.min(100, (friendPlayer.armor / friendPlayer.maxArmor) * 100)
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-[10px] text-amber-300 flex items-center justify-between gap-2">
+                  <span>Esperando amigo ({pvpRoomCode}) · {practiceBotOn ? 'Bot de Práctica activo' : 'Solo'}</span>
+                  <span className="text-slate-300 truncate">{duelFeed}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Non-blocking Start / Room Card */}
@@ -1628,18 +1852,38 @@ export function ARCameraMode({
           )}
 
           {subMode === 'friend_pvp' && !pvpRoomCode && (
-            <div className="w-full rounded-xl bg-[#090b0f]/92 border border-sky-500/40 p-3.5 flex flex-col gap-2.5">
+            <div className="w-full rounded-xl bg-[#090b0f]/94 border border-sky-500/45 p-4 flex flex-col gap-2.5">
               <div className="text-xs font-bold text-sky-300 text-center">
-                Duelo con Amigo en Cámara RA (Blindaje + Vida)
+                Duelo con Amigos en Cámara RA / VR 360°
               </div>
-              <button
-                type="button"
-                onClick={() => connectFriendDuel('', true)}
-                className="min-h-[40px] w-full rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Radio className="w-3.5 h-3.5" />
-                <span>Crear Sala RA Nueva</span>
-              </button>
+
+              {pvpError && (
+                <div className="rounded-lg bg-red-500/15 border border-red-500/40 px-2.5 py-1.5 text-[11px] text-red-200 text-center">
+                  {pvpError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={pvpStatus === 'connecting'}
+                  onClick={() => connectFriendDuel('', false, true)}
+                  className="min-h-[40px] rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-slate-950" />
+                  <span>{pvpStatus === 'connecting' ? 'Conectando...' : 'Partida Rápida'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={pvpStatus === 'connecting'}
+                  onClick={() => connectFriendDuel('', true, false)}
+                  className="min-h-[40px] rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>Crear Sala RA</span>
+                </button>
+              </div>
+
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -1651,88 +1895,65 @@ export function ARCameraMode({
                 />
                 <button
                   type="button"
-                  disabled={pvpRoomInput.trim().length < 3}
-                  onClick={() => connectFriendDuel(pvpRoomInput.trim().toUpperCase(), false)}
+                  disabled={pvpStatus === 'connecting' || pvpRoomInput.trim().length < 3}
+                  onClick={() => connectFriendDuel(pvpRoomInput.trim().toUpperCase(), false, false)}
                   className="h-10 px-4 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white font-semibold text-xs cursor-pointer"
                 >
                   Unirse
                 </button>
               </div>
-            </div>
-          )}
 
-          {subMode === 'friend_pvp' && pvpRoomCode && (
-            <div className="w-full rounded-xl bg-[#090b0f]/86 border border-sky-500/40 px-3 py-2 flex flex-col gap-1">
-              <div className="flex items-center justify-between text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(pvpRoomCode).catch(() => {});
-                    setCopied(true);
-                    window.setTimeout(() => setCopied(false), 1600);
-                  }}
-                  className="inline-flex items-center gap-1 font-mono-num font-bold text-sky-300 cursor-pointer"
-                >
-                  <span>SALA {pvpRoomCode}</span>
-                  {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                </button>
-                <span className="text-slate-400 font-mono-num">
-                  Conectados ({pvpPlayers.length}/4): {pvpPlayers.map((p) => p.name).join(', ') || progress.playerName}
-                </span>
-              </div>
-              {friendPlayer ? (
-                <div className="flex flex-col gap-1">
-                  <div className="flex justify-between text-[11px] font-semibold text-white">
-                    <span>{friendPlayer.name}</span>
-                    <span className="font-mono-num">
-                      {friendPlayer.hp} HP · {friendPlayer.armor} BLIND
-                    </span>
+              {publicArRooms.length > 0 && (
+                <div className="flex flex-col gap-1 pt-1 border-t border-white/10">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 font-semibold">
+                    <span>SALAS RA ACTIVAS ({publicArRooms.length})</span>
+                    <button
+                      type="button"
+                      onClick={refreshArRooms}
+                      className="text-sky-400 hover:underline cursor-pointer"
+                    >
+                      Actualizar
+                    </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div className="h-1.5 bg-slate-800 rounded-sm overflow-hidden">
-                      <div
-                        className="h-full bg-red-500"
-                        style={{
-                          width: `${Math.max(0, Math.min(100, (friendPlayer.hp / friendPlayer.maxHp) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                    <div className="h-1.5 bg-slate-800 rounded-sm overflow-hidden">
-                      <div
-                        className="h-full bg-sky-400"
-                        style={{
-                          width: `${Math.max(
-                            0,
-                            Math.min(100, (friendPlayer.armor / friendPlayer.maxArmor) * 100)
-                          )}%`,
-                        }}
-                      />
-                    </div>
+                  <div className="max-h-24 overflow-y-auto flex flex-col gap-1">
+                    {publicArRooms.map((r) => (
+                      <button
+                        key={r.code}
+                        type="button"
+                        onClick={() => connectFriendDuel(r.code, false, false)}
+                        className="w-full rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/10 px-2.5 py-1.5 flex items-center justify-between text-[11px] cursor-pointer"
+                      >
+                        <span className="font-mono-num font-bold text-sky-300">SALA {r.code}</span>
+                        <span className="text-slate-300">
+                          {r.players}/{r.maxPlayers} · {r.playerNames.slice(0, 2).join(', ')}
+                        </span>
+                      </button>
+                    ))}
                   </div>
-                </div>
-              ) : (
-                <div className="text-[11px] text-amber-300">
-                  Esperando amigo con código {pvpRoomCode}...
                 </div>
               )}
-              <div className="text-[10px] text-slate-300">{duelFeed}</div>
             </div>
           )}
         </div>
 
+        {/* Clean Center Crosshair: Minimal hipfire dot by default; optical lock ring ONLY when using Mira (ADS) */}
         {(roundStarted || (subMode === 'friend_pvp' && pvpRoomCode)) && (
           <div className="fixed inset-0 pointer-events-none flex items-center justify-center">
-            <div className="relative w-14 h-14 flex items-center justify-center">
+            <div className="relative w-12 h-12 flex items-center justify-center">
               <div
-                className={`w-2 h-2 rounded-full ${
-                  subMode === 'friend_pvp' && lockInfo.locked ? 'bg-red-500 scale-125' : 'bg-amber-400'
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isAds && subMode === 'friend_pvp' && lockInfo.locked
+                    ? 'bg-red-500 scale-125'
+                    : 'bg-amber-400 shadow-[0_0_5px_rgba(245,158,11,0.9)]'
                 }`}
               />
-              <div
-                className={`absolute inset-1 rounded-full border-2 ${
-                  subMode === 'friend_pvp' && lockInfo.locked ? 'border-red-400/90' : 'border-white/60'
-                }`}
-              />
+              {isAds && (
+                <div
+                  className={`absolute inset-1 rounded-full border-2 ${
+                    subMode === 'friend_pvp' && lockInfo.locked ? 'border-red-400/90' : 'border-sky-300/75'
+                  }`}
+                />
+              )}
               {hitMarker !== 'none' && (
                 <svg viewBox="0 0 36 36" className="absolute inset-0 w-full h-full">
                   <g
@@ -1757,7 +1978,54 @@ export function ARCameraMode({
         )}
 
         <div className="flex items-end justify-between gap-2">
-          <div className="pointer-events-auto flex items-center gap-1">
+          <div className="pointer-events-auto flex items-end gap-2">
+            {/* Compact VR Walk Joystick (available whenever playing without live physical camera) */}
+            {!cameraReady && (roundStarted || (subMode === 'friend_pvp' && pvpRoomCode)) && (
+              <div
+                className="relative w-20 h-20 rounded-full bg-[#0a0c10]/70 border-2 border-white/20 flex items-center justify-center touch-none shrink-0"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  stickPointerRef.current = {
+                    id: e.pointerId,
+                    cx: rect.left + rect.width / 2,
+                    cy: rect.top + rect.height / 2,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  if (stickPointerRef.current.id !== e.pointerId) return;
+                  const maxR = 26;
+                  const rawX = e.clientX - stickPointerRef.current.cx;
+                  const rawY = e.clientY - stickPointerRef.current.cy;
+                  const dist = Math.hypot(rawX, rawY) || 1;
+                  const clamped = Math.min(maxR, dist);
+                  const nx = (rawX / dist) * (clamped / maxR);
+                  const ny = (rawY / dist) * (clamped / maxR);
+                  setStickOffset({ x: nx * maxR, y: ny * maxR });
+                  setMoveStickRef.current?.(nx, -ny);
+                }}
+                onPointerUp={(e) => {
+                  if (stickPointerRef.current.id === e.pointerId) {
+                    stickPointerRef.current.id = null;
+                    setStickOffset({ x: 0, y: 0 });
+                    setMoveStickRef.current?.(0, 0);
+                  }
+                }}
+                onPointerCancel={() => {
+                  stickPointerRef.current.id = null;
+                  setStickOffset({ x: 0, y: 0 });
+                  setMoveStickRef.current?.(0, 0);
+                }}
+              >
+                <div
+                  className="w-8 h-8 rounded-full bg-amber-500/85 border border-amber-200 pointer-events-none"
+                  style={{ transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)` }}
+                />
+              </div>
+            )}
+
+            <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => swapActionRef.current?.('primary')}
@@ -1791,6 +2059,7 @@ export function ARCameraMode({
             >
               RPG
             </button>
+            </div>
           </div>
 
           <div className="pointer-events-auto flex items-end gap-2">

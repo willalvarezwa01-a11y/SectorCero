@@ -287,7 +287,7 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
       BASE_FOV,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.04,
-      320
+      540
     );
     scene.add(camera);
 

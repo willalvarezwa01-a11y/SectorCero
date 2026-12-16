@@ -63,14 +63,14 @@ interface RoomState {
 const rooms = new Map<string, RoomState>();
 
 const ARENA_SPAWN_RING: [number, number][] = [
-  [-16, -24],
-  [16, -24],
-  [-22, -4],
-  [22, -4],
-  [-18, 18],
-  [18, 18],
-  [0, -26],
-  [0, 24],
+  [-26, -58],
+  [48, -54],
+  [-62, -4],
+  [62, -4],
+  [-42, 46],
+  [48, 48],
+  [0, -64],
+  [0, 62],
 ];
 
 function maxPlayersForMode(mode: RoomMode): number {
@@ -117,8 +117,8 @@ function spawnWaveEnemies(room: RoomState, round: number) {
 
   for (let i = 0; i < baseCount; i++) {
     const pt = ARENA_SPAWN_RING[i % ARENA_SPAWN_RING.length];
-    const jitterX = (Math.random() - 0.5) * 4.5;
-    const jitterZ = (Math.random() - 0.5) * 4.5;
+    const jitterX = (Math.random() - 0.5) * 9.0;
+    const jitterZ = (Math.random() - 0.5) * 9.0;
     let role: ServerEnemy['role'] = 'assault';
     if (round >= 2 && i % 4 === 1) role = 'heavy';
     if (round >= 3 && i % 5 === 2) role = 'sniper';
@@ -149,7 +149,7 @@ function spawnWaveEnemies(room: RoomState, round: number) {
       id: bossId,
       role: isTitan ? 'boss_titan' : 'boss_juggernaut',
       x: 0,
-      z: -24,
+      z: -56,
       hp: bossHp,
       maxHp: bossHp,
       alive: true,
@@ -197,7 +197,7 @@ function createRoom(code: string, mode: RoomMode): RoomState {
     bestRound: 1,
     waveStatus: 'combat',
     intermissionEndsAt: 0,
-    zoneRadius: 34,
+    zoneRadius: 74,
     zonePhase: 1,
     nextShrinkAt: Date.now() + 25000,
     winnerName: null,
@@ -367,9 +367,9 @@ async function startServer() {
       room.lastActivity = Date.now();
 
       if (type === 'player_update') {
-        player.x = clampNum(msg.x, -45, 45, player.x);
+        player.x = clampNum(msg.x, -82, 82, player.x);
         player.y = clampNum(msg.y, 0.5, 10, player.y);
-        player.z = clampNum(msg.z, -45, 45, player.z);
+        player.z = clampNum(msg.z, -82, 82, player.z);
         player.yaw = clampNum(msg.yaw, -Math.PI * 8, Math.PI * 8, player.yaw);
         player.crouching = Boolean(msg.crouching);
         if (typeof msg.weaponId === 'string') {
@@ -479,7 +479,7 @@ async function startServer() {
         });
       } else if (type === 'restart_survival') {
         room.round = 1;
-        room.zoneRadius = 34;
+        room.zoneRadius = 74;
         room.zonePhase = 1;
         room.nextShrinkAt = Date.now() + 25000;
         room.winnerName = null;
@@ -625,8 +625,8 @@ async function startServer() {
         }
       } else if (room.mode === 'battle_royale' && room.waveStatus === 'combat') {
         let changed = false;
-        if (now >= room.nextShrinkAt && room.zoneRadius > 7) {
-          room.zoneRadius = Math.max(7, room.zoneRadius - 5);
+        if (now >= room.nextShrinkAt && room.zoneRadius > 10) {
+          room.zoneRadius = Math.max(10, room.zoneRadius - 12);
           room.zonePhase += 1;
           room.nextShrinkAt = now + 18000;
           changed = true;
