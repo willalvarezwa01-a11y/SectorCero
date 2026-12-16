@@ -1,4 +1,14 @@
-export type WeaponId = 'glock19' | 'mp5a3' | 'm4a1' | 'benelli_m4' | 'scar_h';
+export type WeaponId =
+  | 'glock19'
+  | 'mp5a3'
+  | 'kriss_vector'
+  | 'm4a1'
+  | 'ak47'
+  | 'benelli_m4'
+  | 'scar_h'
+  | 'm24_sws'
+  | 'm249_saw'
+  | 'rpg7';
 
 export type OpticId = 'iron' | 'red_dot' | 'holo' | 'acog_2x';
 export type MuzzleId = 'standard' | 'suppressor' | 'compensator';
@@ -16,21 +26,31 @@ export interface WeaponSpec {
   id: WeaponId;
   name: string;
   caliber: string;
-  category: 'Pistola' | 'Subfusil' | 'Carabina' | 'Escopeta' | 'Rifle Táctico';
+  category:
+    | 'Pistola'
+    | 'Subfusil'
+    | 'Carabina'
+    | 'Escopeta'
+    | 'Rifle Táctico'
+    | 'Francotirador'
+    | 'Ametralladora'
+    | 'Lanzacohetes';
   description: string;
-  unlockLevel: number; // Player level required (1 = unlocked at start)
+  unlockLevel: number;
   unlockMissionName?: string;
   fireMode: 'semi' | 'auto';
-  damage: number; // Base damage per pellet/bullet
-  pellets: number; // 1 for rifles, 8 for shotgun
-  fireRateRpm: number; // Rounds per minute
+  damage: number;
+  pellets: number;
+  fireRateRpm: number;
   magSize: number;
   reloadTimeSec: number;
-  recoilKick: number; // Camera kick degrees
-  spreadDeg: number; // Base hipfire spread
+  recoilKick: number;
+  spreadDeg: number;
   adsSpreadDeg: number;
-  adsFov: number; // Camera FOV in ADS (default hipfire FOV = 68)
-  armorPenetration: number; // Multiplier vs armored enemies (0.7 - 1.35)
+  adsFov: number;
+  armorPenetration: number;
+  isExplosive?: boolean;
+  blastRadius?: number;
 }
 
 export interface ComputedWeaponStats {
@@ -50,6 +70,8 @@ export interface ComputedWeaponStats {
   muzzle: MuzzleId;
   magazine: MagId;
   camo: CamoId;
+  isExplosive?: boolean;
+  blastRadius?: number;
 }
 
 export interface AttachmentOption<T extends string> {
@@ -60,15 +82,23 @@ export interface AttachmentOption<T extends string> {
   requiredLevel: number;
 }
 
-export type EnemyRole = 'assault' | 'sniper' | 'heavy' | 'commander';
+export type EnemyRole =
+  | 'assault'
+  | 'sniper'
+  | 'heavy'
+  | 'commander'
+  | 'boss_juggernaut'
+  | 'boss_titan';
 
 export interface EnemySpawnDef {
   id: string;
   role: EnemyRole;
-  position: [number, number, number]; // World coordinates (bottom-center on ground)
-  peekOffset: [number, number, number]; // Offset when peeking out of cover
-  coverHeight?: number; // Visual cover prop placed in front of enemy
-  spawnDelay?: number; // Delay in seconds after entering sector
+  bossName?: string;
+  bossTitle?: string;
+  position: [number, number, number];
+  peekOffset: [number, number, number];
+  coverHeight?: number;
+  spawnDelay?: number;
 }
 
 export interface BarrelSpawnDef {
@@ -80,17 +110,23 @@ export interface SectorDef {
   id: string;
   title: string;
   objectiveText: string;
-  playerPos: [number, number, number]; // Standing eye-base position
-  coverPos: [number, number, number]; // Physical cover barrier position in front of player
-  lookAt: [number, number, number]; // Initial forward target
-  yawRangeDeg: [number, number]; // Min/max yaw relative to initial lookAt
-  pitchRangeDeg: [number, number]; // Min/max pitch
-  transitControlPoints?: [number, number, number][]; // Intermediate spline points from previous sector
+  playerPos: [number, number, number];
+  coverPos: [number, number, number];
+  lookAt: [number, number, number];
+  yawRangeDeg: [number, number];
+  pitchRangeDeg: [number, number];
+  transitControlPoints?: [number, number, number][];
   enemies: EnemySpawnDef[];
   barrels: BarrelSpawnDef[];
 }
 
-export type EnvironmentTheme = 'dockyard' | 'refinery' | 'desert_compound' | 'citadel_rooftop';
+export type EnvironmentTheme =
+  | 'dockyard'
+  | 'refinery'
+  | 'desert_compound'
+  | 'citadel_rooftop'
+  | 'night_suburb'
+  | 'alpine_bunker';
 
 export interface MissionDef {
   id: string;
@@ -102,20 +138,43 @@ export interface MissionDef {
   rewardCredits: number;
   rewardXp: number;
   unlocksWeapon?: WeaponId;
+  hasBoss?: boolean;
   theme: EnvironmentTheme;
   sectors: SectorDef[];
 }
 
+export type RpgClassId = 'vanguardia' | 'titan' | 'medico' | 'demolicion';
+
+export interface RpgUpgrades {
+  vitality: number; // +15 maxHP per rank
+  armor: number; // +15 maxArmor per rank
+  firepower: number; // +8% weapon damage per rank
+  agility: number; // +6% move/reload speed per rank
+}
+
 export interface PlayerProgress {
+  playerName: string;
+  serverUrl: string;
   level: number;
   xp: number;
   credits: number;
   unlockedWeapons: WeaponId[];
-  ownedAttachments: Record<string, boolean>; // e.g. "optic:red_dot", "camo:desert_tan"
+  ownedAttachments: Record<string, boolean>;
   weaponConfigs: Record<WeaponId, WeaponCustomization>;
   primaryWeapon: WeaponId;
   secondaryWeapon: WeaponId;
   completedMissions: Record<string, { bestScore: number; bestAccuracy: number; stars: number }>;
+  rpgClass: RpgClassId;
+  rpgUpgrades: RpgUpgrades;
+  bestSurvivalRound: number;
+}
+
+export interface ActiveBossHud {
+  name: string;
+  title: string;
+  hp: number;
+  maxHp: number;
+  enraged: boolean;
 }
 
 export interface HudSnapshot {
@@ -148,4 +207,5 @@ export interface HudSnapshot {
   damageFlash: number;
   hitMarkerType: 'none' | 'normal' | 'headshot' | 'kill';
   laserWarning: boolean;
+  activeBoss: ActiveBossHud | null;
 }

@@ -108,6 +108,26 @@ export function buildLevel3D(
     keyColor = 0xfdba74;
     keyIntensity = 1.45;
     keyPos = [-28, 32, 16];
+  } else if (theme === 'night_suburb') {
+    fogColor = 0x0b101c;
+    fogDensity = 0.0115;
+    skyColors = ['#03060c', '#0b1528', '#1c2b44'];
+    hemiSky = 0x6488b4;
+    hemiGround = 0x181c22;
+    hemiIntensity = 0.62;
+    keyColor = 0x93c5fd;
+    keyIntensity = 1.1;
+    keyPos = [22, 34, 18];
+  } else if (theme === 'alpine_bunker') {
+    fogColor = 0xa9bccf;
+    fogDensity = 0.0085;
+    skyColors = ['#345275', '#7494b5', '#cbd5e1'];
+    hemiSky = 0xe2e8f0;
+    hemiGround = 0x475569;
+    hemiIntensity = 0.92;
+    keyColor = 0xf8fafc;
+    keyIntensity = 1.65;
+    keyPos = [-24, 42, 22];
   }
 
   scene.background = new THREE.Color(fogColor);
@@ -401,12 +421,97 @@ export function buildLevel3D(
     });
   };
 
+  const addWatchtower3D = (wx: number, wz: number, rotY = 0) => {
+    const tower = new THREE.Group();
+    tower.position.set(wx, 0, wz);
+    tower.rotation.y = rotY;
+    for (const [lx, lz] of [
+      [-1.1, -1.1],
+      [1.1, -1.1],
+      [-1.1, 1.1],
+      [1.1, 1.1],
+    ]) {
+      const leg = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 6.2, 0.22)), steelMat);
+      leg.position.set(lx, 3.1, lz);
+      tower.add(leg);
+    }
+    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 0.28, 2.8)), woodMat);
+    deck.position.y = 5.4;
+    const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.85, 0.9, 2.85)), steelMat);
+    rail.position.y = 6.0;
+    const roof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(2.4, 1.3, 4)), steelMat);
+    roof.position.y = 8.1;
+    roof.rotation.y = Math.PI / 4;
+    const beacon = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 8, 8)), amberGlowMat);
+    beacon.position.set(0, 6.7, 1.35);
+    tower.add(deck, rail, roof, beacon);
+    root.add(tower);
+    shootableWorldMeshes.push(deck, rail);
+  };
+
+  const addStreetLamp3D = (lx: number, lz: number, armDir: 1 | -1) => {
+    const lamp = new THREE.Group();
+    lamp.position.set(lx, 0, lz);
+    const pole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.13, 5.4, 8)), steelMat);
+    pole.position.y = 2.7;
+    const arm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.4, 0.1, 0.12)), steelMat);
+    arm.position.set(armDir * 0.65, 5.35, 0);
+    const bulb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.14, 0.24)), amberGlowMat);
+    bulb.position.set(armDir * 1.25, 5.26, 0);
+    lamp.add(pole, arm, bulb);
+    root.add(lamp);
+  };
+
+  const addSupplyCratesCluster = (cx: number, cz: number, rotY = 0) => {
+    addStaticBox(1.15, 0.9, 1.15, cx, 0, cz, woodMat, rotY, true);
+    addStaticBox(0.9, 0.72, 0.9, cx + 0.95, 0, cz + 0.35, containerOliveMat, rotY + 0.3, true);
+    addStaticBox(0.7, 0.55, 0.7, cx + 0.1, 0.9, cz - 0.05, woodMat, rotY - 0.25, true);
+  };
+
+  const pineTrunkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.92 }));
+  const pineLeafMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e4620, roughness: 0.85 }));
+  const addPineTree3D = (tx: number, tz: number, scale = 1.0) => {
+    const tree = new THREE.Group();
+    tree.position.set(tx, 0, tz);
+    tree.scale.setScalar(scale);
+    const trunk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.34, 2.6, 8)), pineTrunkMat);
+    trunk.position.y = 1.3;
+    tree.add(trunk);
+    for (let i = 0; i < 3; i++) {
+      const cone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(2.1 - i * 0.42, 3.0 - i * 0.35, 7)), pineLeafMat);
+      cone.position.y = 3.1 + i * 1.45;
+      cone.castShadow = enableShadows;
+      tree.add(cone);
+    }
+    root.add(tree);
+  };
+
+  const policeRedLights: THREE.Mesh[] = [];
+  const policeBlueLights: THREE.Mesh[] = [];
+  const addPoliceCar3D = (cx: number, cz: number, rotY: number) => {
+    addDetailedCar(cx, cz, rotY, 0x0f172a, false, true);
+    const bar = new THREE.Group();
+    bar.position.set(cx, 1.72, cz);
+    bar.rotation.y = rotY;
+    const redL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.14, 0.22)), redBeaconMat);
+    redL.position.set(-0.28, 0, -0.15);
+    const blueL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.14, 0.22)), cyanGlowMat);
+    blueL.position.set(0.28, 0, -0.15);
+    policeRedLights.push(redL);
+    policeBlueLights.push(blueL);
+    bar.add(redL, blueL);
+    root.add(bar);
+  };
+
   // Extended Ground Plane
+  const snowMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xdbe5ef, roughness: 0.92, metalness: 0.02 }));
   const floorMat =
     theme === 'desert_compound'
       ? sandstoneMat
       : theme === 'refinery'
       ? grateMat
+      : theme === 'alpine_bunker'
+      ? snowMat
       : asphaltMat;
 
   const ground = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(260, 260)), floorMat);
@@ -422,8 +527,8 @@ export function buildLevel3D(
   corridor.receiveShadow = true;
   root.add(corridor);
 
-  // Sidewalks bordering combat street in Dockyard & Desert
-  if (theme === 'dockyard' || theme === 'desert_compound') {
+  // Sidewalks bordering combat street
+  if (theme === 'dockyard' || theme === 'desert_compound' || theme === 'night_suburb') {
     addStaticBox(3.5, 0.18, 120, -13.5, 0, -14, concreteMat, 0, false);
     addStaticBox(3.5, 0.18, 120, 13.5, 0, -14, concreteMat, 0, false);
   }
@@ -461,6 +566,11 @@ export function buildLevel3D(
     addDetailedCar(-7.8, -11.5, 0.18, 0xe2e8f0, false, true);
     addDetailedCar(6.8, -28.0, -0.55, 0x334155, true, false);
     addTacticalVehicle(-8.6, -2.5, 0.32, 0x3f4d36);
+    addWatchtower3D(-12.5, -34, 0.3);
+    addSupplyCratesCluster(-8.5, 14.5, 0.2);
+    addSupplyCratesCluster(8.5, -18.5, -0.4);
+    addStreetLamp3D(-12.2, 15, 1);
+    addStreetLamp3D(-12.2, -14, 1);
 
     // Moored Cargo Ship + Moving Harbor Patrol Boat!
     const ship = new THREE.Group();
@@ -685,7 +795,7 @@ export function buildLevel3D(
     addStaticBox(3.8, 3.0, 3.8, -5.5, 0, -47.5, sandstoneMat);
     addStaticBox(3.8, 3.0, 3.8, 5.5, 0, -47.5, sandstoneMat);
     addStaticBox(26, 6.5, 2.0, 0, 0, -54, sandstoneMat);
-  } else {
+  } else if (theme === 'citadel_rooftop') {
     // Citadel Rooftop
     const glassBuildingMat = trackMat(
       new THREE.MeshStandardMaterial({
@@ -766,15 +876,94 @@ export function buildLevel3D(
     addStaticBox(4.0, 3.0, 3.5, 0, 0, -32.5, steelMat);
     addStaticBox(3.6, 3.0, 3.6, -6.0, 0, -49.5, steelMat);
     addStaticBox(3.6, 3.0, 3.6, 6.0, 0, -49.5, steelMat);
+  } else if (theme === 'night_suburb') {
+    addHouse3D(-18.5, 16, 9.0, 7.0, 11.5, Math.PI / 2, true, true);
+    addHouse3D(18.5, 14, 8.8, 6.6, 11.0, -Math.PI / 2, false, true);
+    addHouse3D(-18.8, -2, 9.2, 8.0, 12.0, Math.PI / 2, false, false);
+    addHouse3D(18.8, -4, 9.0, 7.2, 11.5, -Math.PI / 2, true, true);
+    addHouse3D(-18.5, -22, 8.8, 7.4, 11.0, Math.PI / 2, true, false);
+    addHouse3D(18.5, -24, 9.4, 8.2, 12.0, -Math.PI / 2, false, true);
+    addHouse3D(-18.0, -44, 9.5, 7.8, 12.0, Math.PI / 2, true, true);
+    addHouse3D(18.0, -45, 9.5, 8.4, 12.0, -Math.PI / 2, false, false);
+
+    for (const lz of [18, 2, -14, -30, -46]) {
+      addStreetLamp3D(-12.2, lz, 1);
+      addStreetLamp3D(12.2, lz, -1);
+      if (lz === 18 || lz === -14 || lz === -46) {
+        const sLight = new THREE.PointLight(0xfbbf24, 18, 28, 1.8);
+        sLight.position.set(0, 5.4, lz);
+        root.add(sLight);
+      }
+    }
+
+    addPoliceCar3D(-7.4, 14, 0.32);
+    addDetailedCar(7.6, 11, -0.25, 0x2563eb, false, true);
+    addDetailedCar(-7.2, -6, 0.4, 0xe2e8f0, true, false);
+    addPoliceCar3D(7.2, -16, -0.35);
+    addDetailedCar(-7.8, -32, 0.18, 0xdc2626, false, true);
+    addTacticalVehicle(7.8, -38, -0.3, 0x1e293b);
+
+    for (const [tx, tz] of [
+      [-13.8, 7],
+      [13.8, 4],
+      [-13.8, -12],
+      [13.8, -32],
+    ]) {
+      addPineTree3D(tx, tz, 0.95);
+    }
+    addSupplyCratesCluster(-8.5, 4, 0.25);
+    addSupplyCratesCluster(8.4, -24, -0.3);
+    addStaticBox(4.4, 1.3, 1.2, 0, 0, -2, sandbagMat, 0, true);
+    addStaticBox(3.8, 2.9, 3.8, -5.8, 0, -18.5, houseBrickMat, 0, true);
+    addStaticBox(3.8, 2.9, 3.8, 6.2, 0, -19.5, concreteMat, 0, true);
+    addStaticBox(4.2, 3.1, 4.0, 0, 0, -49, concreteMat, 0, true);
+    addWatchtower3D(13.2, -48, -0.6);
+  } else {
+    const rockMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9, metalness: 0.08 }));
+    for (let i = 0; i < 18; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const z = 30 - i * 5.2;
+      const h = 8 + (i % 4) * 4.2;
+      const peak = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(8.5, h * 1.7, 5)), rockMat);
+      peak.position.set(side * (26 + (i % 3) * 4), h * 0.7, z);
+      peak.rotation.y = i * 0.9;
+      root.add(peak);
+    }
+
+    for (let i = 0; i < 16; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      addPineTree3D(side * (14.5 + (i % 3) * 2.5), 24 - i * 4.8, 0.9 + (i % 3) * 0.22);
+    }
+
+    addHouse3D(-16.8, 12, 8.0, 6.2, 10.0, Math.PI / 2, false, false);
+    addHouse3D(16.8, -14, 8.2, 6.5, 10.5, -Math.PI / 2, false, false);
+    addWatchtower3D(-12.5, -18, 0.4);
+    addWatchtower3D(12.5, -38, -0.4);
+
+    addTacticalVehicle(-7.5, 11, 0.28, 0x334155);
+    addDetailedCar(7.4, 2.5, -0.35, 0xe2e8f0, true, true);
+    addTacticalVehicle(7.2, -21, -0.28, 0x3f4d36);
+    addDetailedCar(-7.2, -33, 0.3, 0x475569, true, true);
+
+    addStaticBox(28, 8.2, 4.5, 0, 0, -56, concreteMat, 0, true);
+    addStaticBox(9.5, 4.2, 5.2, 0, 0, -54.5, steelMat, 0, true);
+    addSupplyCratesCluster(-8.4, 3, 0.15);
+    addSupplyCratesCluster(8.2, -9, -0.2);
+    addStaticBox(3.8, 2.9, 3.8, -6.2, 0, -14.5, concreteMat, 0, true);
+    addStaticBox(3.8, 2.9, 3.8, 6.2, 0, -14.5, concreteMat, 0, true);
+    addStaticBox(4.0, 3.0, 4.0, 0, 0, -32.5, steelMat, 0, true);
   }
 
-  // Blinking hazard lights on damaged/parked cars
-  if (hazardLights.length > 0) {
+  // Blinking hazard lights & police cruisers
+  if (hazardLights.length > 0 || policeRedLights.length > 0) {
     updaters.push((t) => {
       const blink = Math.sin(t * 6.5) > 0;
       hazardLights.forEach((l) => {
         l.visible = blink;
       });
+      const alt = Math.sin(t * 14) > 0;
+      policeRedLights.forEach((l) => (l.visible = alt));
+      policeBlueLights.forEach((l) => (l.visible = !alt));
     });
   }
 
@@ -834,6 +1023,186 @@ export function buildLevel3D(
     barrels,
     update: (elapsed: number) => {
       for (const fn of updaters) fn(elapsed);
+    },
+    dispose: () => {
+      geometries.forEach((g) => g.dispose());
+      materials.forEach((m) => m.dispose());
+      extraTextures.forEach((t) => t.dispose());
+    },
+  };
+}
+
+export interface ArenaCollider {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  height: number;
+}
+
+export interface BuiltSurvivalArena {
+  root: THREE.Group;
+  shootableWorldMeshes: THREE.Object3D[];
+  colliders: ArenaCollider[];
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  update: (elapsed: number) => void;
+  dispose: () => void;
+}
+
+export function buildSurvivalArenaScene(
+  scene: THREE.Scene,
+  textures: ProceduralTextureCache,
+  enableShadows: boolean
+): BuiltSurvivalArena {
+  const root = new THREE.Group();
+  scene.add(root);
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+  const shootableWorldMeshes: THREE.Object3D[] = [];
+  const colliders: ArenaCollider[] = [];
+  const extraTextures: THREE.Texture[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geometries.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    materials.push(m);
+    return m;
+  };
+
+  scene.background = new THREE.Color(0x162235);
+  scene.fog = new THREE.FogExp2(0x162235, 0.0082);
+
+  const sky = createSkyDome('#0a1324', '#1e3556', '#4a6484');
+  root.add(sky.mesh);
+  geometries.push(sky.geo);
+  materials.push(sky.mat);
+  extraTextures.push(sky.tex);
+
+  const hemi = new THREE.HemisphereLight(0x8bb4e8, 0x1c212b, 0.85);
+  root.add(hemi);
+
+  const keyLight = new THREE.DirectionalLight(0xffdcb0, 1.55);
+  keyLight.position.set(28, 44, 24);
+  if (enableShadows) {
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 2048;
+    keyLight.shadow.mapSize.height = 2048;
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 140;
+    keyLight.shadow.camera.left = -45;
+    keyLight.shadow.camera.right = 45;
+    keyLight.shadow.camera.top = 45;
+    keyLight.shadow.camera.bottom = -45;
+    keyLight.shadow.bias = -0.0005;
+  }
+  root.add(keyLight);
+
+  const asphaltMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.asphalt, roughness: 0.85, metalness: 0.08 }));
+  const concreteMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.concrete, roughness: 0.86, metalness: 0.05 }));
+  const steelMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.gunmetal, color: 0x64748b, roughness: 0.38, metalness: 0.8 }));
+  const woodMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.woodCrate, roughness: 0.8, metalness: 0.05 }));
+  const containerBlueMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.corrugatedBlue, roughness: 0.56, metalness: 0.45 }));
+  const containerRustMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.corrugatedRust, roughness: 0.62, metalness: 0.42 }));
+  const containerOliveMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.corrugatedOlive, roughness: 0.58, metalness: 0.42 }));
+  const sandbagMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.sandbag, roughness: 0.94, metalness: 0.02 }));
+  const amberGlowMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+  const cyanGlowMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+
+  const ground = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(180, 180)), asphaltMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  root.add(ground);
+  shootableWorldMeshes.push(ground);
+
+  const addColliderBox = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+    registerCollider = true
+  ) => {
+    const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
+    mesh.position.set(x, y + h / 2, z);
+    mesh.castShadow = enableShadows;
+    mesh.receiveShadow = true;
+    root.add(mesh);
+    shootableWorldMeshes.push(mesh);
+    if (registerCollider) {
+      colliders.push({
+        minX: x - w / 2,
+        maxX: x + w / 2,
+        minZ: z - d / 2,
+        maxZ: z + d / 2,
+        height: h,
+      });
+    }
+    return mesh;
+  };
+
+  // Perimeter Concrete Compound Walls
+  addColliderBox(70, 4.2, 2.0, 0, 0, -34, concreteMat);
+  addColliderBox(70, 4.2, 2.0, 0, 0, 34, concreteMat);
+  addColliderBox(2.0, 4.2, 68, -34, 0, 0, concreteMat);
+  addColliderBox(2.0, 4.2, 68, 34, 0, 0, concreteMat);
+
+  // Tactical Cover Clusters, Cargo Containers & Bunkers across the Arena
+  addColliderBox(3.0, 2.7, 7.6, -13, 0, -10, containerBlueMat);
+  addColliderBox(3.0, 2.7, 7.6, 13, 0, -10, containerRustMat);
+  addColliderBox(7.6, 2.7, 3.0, -11, 0, 12, containerOliveMat);
+  addColliderBox(7.6, 2.7, 3.0, 11, 0, 12, containerBlueMat);
+  addColliderBox(3.6, 1.35, 1.1, 0, 0, 5, sandbagMat);
+  addColliderBox(3.6, 1.35, 1.1, 0, 0, -16, sandbagMat);
+  addColliderBox(1.2, 1.35, 4.0, -7, 0, 0, sandbagMat);
+  addColliderBox(1.2, 1.35, 4.0, 7, 0, 0, sandbagMat);
+  addColliderBox(2.2, 1.6, 2.2, -20, 0, 0, woodMat);
+  addColliderBox(2.2, 1.6, 2.2, 20, 0, 0, woodMat);
+  addColliderBox(3.2, 2.6, 3.2, -22, 0, -22, steelMat);
+  addColliderBox(3.2, 2.6, 3.2, 22, 0, -22, steelMat);
+
+  // Central Elevated Helipad Marking
+  const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(4.2, 4.6, 36)), amberGlowMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(0, 0.03, 0);
+  root.add(ring);
+
+  // Corner Guard Watchtowers
+  for (const [wx, wz] of [
+    [-29, -29],
+    [29, -29],
+    [-29, 29],
+    [29, 29],
+  ]) {
+    addColliderBox(2.8, 6.2, 2.8, wx, 0, wz, steelMat, true);
+    const beacon = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.32, 8, 8)), amberGlowMat);
+    beacon.position.set(wx, 6.6, wz);
+    root.add(beacon);
+  }
+
+  // Supply / RPG Station Pad near spawn (0, 0, 18)
+  const pad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.6, 1.8, 0.14, 20)), cyanGlowMat);
+  pad.position.set(0, 0.07, 19);
+  const crate = addColliderBox(1.4, 0.9, 1.0, 0, 0.14, 21.5, woodMat, true);
+  crate.castShadow = enableShadows;
+  root.add(pad);
+
+  const radarRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.4, 0.05, 8, 24)), cyanGlowMat);
+  radarRing.rotation.x = Math.PI / 2;
+  radarRing.position.set(0, 1.4, 21.5);
+  root.add(radarRing);
+
+  return {
+    root,
+    shootableWorldMeshes,
+    colliders,
+    bounds: { minX: -32, maxX: 32, minZ: -32, maxZ: 32 },
+    update: (elapsed: number) => {
+      radarRing.position.y = 1.4 + Math.sin(elapsed * 2.5) * 0.16;
+      radarRing.rotation.z = elapsed * 1.1;
     },
     dispose: () => {
       geometries.forEach((g) => g.dispose());

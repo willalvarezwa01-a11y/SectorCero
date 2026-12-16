@@ -64,12 +64,24 @@ class TacticalAudioSynth {
       duration = 0.095;
       noiseVol = 0.34;
       filterFreq = 2800;
+    } else if (weaponId === 'kriss_vector') {
+      startFreq = 240;
+      endFreq = 64;
+      duration = 0.08;
+      noiseVol = 0.32;
+      filterFreq = 3600;
     } else if (weaponId === 'm4a1') {
       startFreq = 170;
       endFreq = 45;
       duration = 0.13;
       noiseVol = 0.5;
       filterFreq = 3400;
+    } else if (weaponId === 'ak47') {
+      startFreq = 152;
+      endFreq = 38;
+      duration = 0.16;
+      noiseVol = 0.58;
+      filterFreq = 2500;
     } else if (weaponId === 'benelli_m4') {
       startFreq = 135;
       endFreq = 28;
@@ -82,6 +94,24 @@ class TacticalAudioSynth {
       duration = 0.18;
       noiseVol = 0.62;
       filterFreq = 2700;
+    } else if (weaponId === 'm24_sws') {
+      startFreq = 115;
+      endFreq = 24;
+      duration = 0.3;
+      noiseVol = 0.78;
+      filterFreq = 2900;
+    } else if (weaponId === 'm249_saw') {
+      startFreq = 160;
+      endFreq = 40;
+      duration = 0.14;
+      noiseVol = 0.54;
+      filterFreq = 3100;
+    } else if (weaponId === 'rpg7') {
+      startFreq = 98;
+      endFreq = 32;
+      duration = 0.38;
+      noiseVol = 0.85;
+      filterFreq = 1450;
     }
 
     if (suppressed) {
@@ -150,6 +180,18 @@ class TacticalAudioSynth {
       osc.start(now);
       osc.stop(now + 0.07);
     }
+  }
+
+  public playHitConfirm(headshot: boolean, kill = false) {
+    this.playHitmarker(headshot, kill);
+  }
+
+  public playReloadStart() {
+    this.playReload();
+  }
+
+  public playReloadEnd() {
+    this.playSectorClear();
   }
 
   public playReload() {
@@ -261,6 +303,43 @@ class TacticalAudioSynth {
       osc.start(now + idx * 0.08);
       osc.stop(now + idx * 0.08 + 0.26);
     });
+  }
+
+  public playBossAlert() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 2; i++) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      const t0 = now + i * 0.24;
+      osc.frequency.setValueAtTime(190, t0);
+      osc.frequency.linearRampToValueAtTime(110, t0 + 0.2);
+      gain.gain.setValueAtTime(0.18, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.21);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.22);
+    }
+  }
+
+  public playSkillSound() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.22);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
   }
 }
 

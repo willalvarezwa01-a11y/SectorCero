@@ -1,14 +1,18 @@
-import { Crosshair, Play, ShieldCheck, Star, Volume2, VolumeX, Wrench } from 'lucide-react';
+import { Camera, Crosshair, Play, ShieldCheck, Skull, Star, Users, Volume2, VolumeX, Wrench } from 'lucide-react';
 import { MISSIONS } from '../data/missions';
+import { RPG_CLASSES } from '../data/rpg';
 import { WEAPONS } from '../data/weapons';
 import { MissionDef, PlayerProgress } from '../types/game';
 import { xpRequiredForLevel } from '../utils/storage';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface MainMenuProps {
   progress: PlayerProgress;
   muted: boolean;
   onToggleMute: () => void;
   onOpenArmory: () => void;
+  onOpenRpgHub: () => void;
+  onOpenArCamera: () => void;
   onStartMission: (mission: MissionDef) => void;
 }
 
@@ -17,20 +21,23 @@ export function MainMenu({
   muted,
   onToggleMute,
   onOpenArmory,
+  onOpenRpgHub,
+  onOpenArCamera,
   onStartMission,
 }: MainMenuProps) {
   const nextXp = xpRequiredForLevel(progress.level);
   const xpPct = Math.min(100, Math.round((progress.xp / nextXp) * 100));
+  const rpgClass = RPG_CLASSES[progress.rpgClass];
 
   return (
     <div className="h-full w-full bg-[#090b0f] text-slate-100 flex flex-col overflow-y-auto">
       {/* Top Bar */}
-      <header className="flex items-center justify-between gap-6 px-6 py-4 border-b border-white/10 shrink-0">
+      <header className="flex items-center justify-between gap-4 px-5 sm:px-6 py-4 border-b border-white/10 shrink-0">
         <div className="font-display text-xl font-bold tracking-wider text-white whitespace-nowrap shrink-0">
           SECTOR CERO
         </div>
 
-        <div className="hidden sm:flex items-center gap-4 text-sm text-slate-300 whitespace-nowrap">
+        <div className="hidden md:flex items-center gap-4 text-sm text-slate-300 whitespace-nowrap">
           <span>
             Nivel <strong className="font-mono-num text-white">{progress.level}</strong>
           </span>
@@ -44,7 +51,9 @@ export function MainMenu({
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton />
+
           <button
             type="button"
             onClick={onToggleMute}
@@ -72,31 +81,43 @@ export function MainMenu({
           <div className="md:col-span-7 rounded-xl bg-[#10141d] border border-white/10 p-5 flex flex-col justify-between">
             <div>
               <div className="text-xs font-semibold text-amber-400">
-                Operaciones tácticas en primera persona
+                Operaciones tácticas · RPG · Supervivencia · Cámara RA
               </div>
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1 text-balance">
-                Despliegue por sectores con cobertura y arsenal personalizable
+                Combate táctico por sectores, rondas con amigos y duelos en Cámara RA
               </h1>
               <p className="text-sm text-slate-400 mt-2 max-w-2xl leading-relaxed">
-                Controla la mira deslizando el dedo o moviendo el cursor. Cúbrete tras las barreras para recargar tu blindaje y avanza automáticamente al siguiente punto táctico tras despejar cada sector.
+                Despliega misiones con Jefes Finales, muévete libremente con clases RPG en rondas online u offline, o activa la cámara real para combatir con NPCs detrás de tus obstáculos o retar a un amigo.
               </p>
             </div>
 
-            <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-400">
-              <span>Arrastrar / Cursor: Apuntar</span>
-              <span>·</span>
-              <span>Botón Fuego / Clic: Disparar</span>
-              <span>·</span>
-              <span>Mirilla / Clic Derecho: Zoom ADS</span>
-              <span>·</span>
-              <span>Cubrirse / Espacio: Protegerse</span>
+            <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenRpgHub}
+                className="flex-1 min-w-[200px] min-h-[44px] px-4 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Users className="w-4 h-4" />
+                <span>Rondas RPG (Online / Offline)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenArCamera}
+                className="flex-1 min-w-[200px] min-h-[44px] px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Camera className="w-4 h-4" />
+                <span>Cámara RA + Duelo Amigo</span>
+              </button>
             </div>
           </div>
 
           <div className="md:col-span-5 rounded-xl bg-[#10141d] border border-white/10 p-5 flex flex-col justify-between gap-4">
             <div>
               <div className="flex items-center justify-between text-xs text-slate-400 mb-1.5">
-                <span>Progreso de Rango · Nivel {progress.level}</span>
+                <span>
+                  Nivel {progress.level} · Clase <strong className="text-white">{rpgClass.name}</strong>
+                </span>
                 <span className="font-mono-num text-amber-400">{xpPct}%</span>
               </div>
               <div className="h-2 bg-slate-800 rounded-sm overflow-hidden">
@@ -134,7 +155,7 @@ export function MainMenu({
               className="w-full min-h-[42px] rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-sm font-semibold text-white flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <Crosshair className="w-4 h-4 text-amber-400" />
-              <span>Personalizar armas y miras</span>
+              <span>Personalizar 10 armas y miras</span>
             </button>
           </div>
         </section>
@@ -143,7 +164,7 @@ export function MainMenu({
         <section>
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-display text-lg font-bold text-white">
-              Misiones de Combate (4 Niveles)
+              Misiones de Campaña ({MISSIONS.length} Niveles)
             </h2>
             <span className="text-xs text-slate-400 font-mono-num">
               {Object.keys(progress.completedMissions).length} / {MISSIONS.length} completadas
@@ -167,9 +188,17 @@ export function MainMenu({
                       <span>
                         Nivel 0{mission.order} · {mission.location}
                       </span>
-                      <span className="font-mono-num text-slate-300">
-                        {mission.sectors.length} sectores
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {mission.hasBoss && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-500/20 border border-red-500/40 text-red-300 font-bold text-[10px]">
+                            <Skull className="w-3 h-3" />
+                            <span>JEFE FINAL</span>
+                          </span>
+                        )}
+                        <span className="font-mono-num text-slate-300">
+                          {mission.sectors.length} sectores
+                        </span>
+                      </div>
                     </div>
 
                     <h3 className="font-display text-xl font-bold text-white mt-1.5">

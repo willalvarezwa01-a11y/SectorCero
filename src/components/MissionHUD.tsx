@@ -146,19 +146,54 @@ export function MissionHUD({
 
       {/* Center Reticle, Hitmarker, Sniper Warning & Sector Banner */}
       <div className="relative flex-1 flex items-center justify-center">
+        {/* Final Boss Health Bar */}
+        {hud.activeBoss && (
+          <div className="absolute top-1 left-1/2 -translate-x-1/2 w-[min(92vw,420px)] rounded-lg bg-[#0a0c10]/92 border border-red-500/60 px-4 py-2 shadow-lg">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-display font-bold tracking-wider text-red-400 truncate">
+                {hud.activeBoss.name}
+              </span>
+              <span className="font-mono-num text-[11px] font-bold text-white shrink-0">
+                {hud.activeBoss.enraged ? 'FASE CRÍTICA · ' : ''}
+                {hud.activeBoss.hp} / {hud.activeBoss.maxHp}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-400 truncate mb-1.5">
+              {hud.activeBoss.title}
+            </div>
+            <div className="h-2.5 w-full rounded-sm bg-slate-800 overflow-hidden">
+              <div
+                className="h-full transition-transform duration-100 origin-left"
+                style={{
+                  transform: `scaleX(${Math.max(0, Math.min(1, hud.activeBoss.hp / hud.activeBoss.maxHp))})`,
+                  backgroundColor: hud.activeBoss.enraged ? '#ef4444' : '#f59e0b',
+                }}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Transition / Sector Clear Alert */}
         {hud.alertMessage && (
-          <div className="absolute top-6 left-1/2 -translate-x-1/2 rounded-lg bg-[#0a0c10]/90 border border-amber-500/40 px-5 py-2.5 text-center">
+          <div
+            className={`absolute left-1/2 -translate-x-1/2 rounded-lg bg-[#0a0c10]/90 border border-amber-500/40 px-5 py-2 text-center ${
+              hud.activeBoss ? 'top-16' : 'top-6'
+            }`}
+          >
             <div className="font-display text-sm sm:text-base font-bold tracking-wider text-amber-400 whitespace-nowrap">
               {hud.alertMessage}
             </div>
           </div>
         )}
 
-        {/* Sniper Laser Telegraph Warning */}
+        {/* Sniper / Boss Laser Telegraph Warning */}
         {hud.laserWarning && (
-          <div className="absolute top-20 left-1/2 -translate-x-1/2 rounded bg-red-950/90 border border-red-500/70 px-4 py-1.5 text-xs font-bold tracking-wide text-red-200 whitespace-nowrap">
-            FRANCOTIRADOR APUNTANDO · CUBRIRSE
+          <div
+            className={`absolute left-1/2 -translate-x-1/2 rounded bg-red-950/90 border border-red-500/70 px-4 py-1.5 text-xs font-bold tracking-wide text-red-200 whitespace-nowrap ${
+              hud.activeBoss ? 'top-28' : 'top-20'
+            }`}
+          >
+            LÁSER HOSTIL APUNTANDO · CUBRIRSE
           </div>
         )}
 
@@ -403,7 +438,12 @@ export function MissionHUD({
 export function getShortWeaponName(id: keyof typeof WEAPONS): string {
   if (id === 'glock19') return 'Glock 19';
   if (id === 'mp5a3') return 'MP5A3';
+  if (id === 'kriss_vector') return 'Vector .45';
   if (id === 'm4a1') return 'M4A1';
+  if (id === 'ak47') return 'AK-47';
   if (id === 'benelli_m4') return 'Benelli M4';
-  return 'SCAR-H';
+  if (id === 'scar_h') return 'SCAR-H';
+  if (id === 'm24_sws') return 'M24 SWS';
+  if (id === 'm249_saw') return 'M249 SAW';
+  return 'RPG-7';
 }

@@ -68,6 +68,10 @@ interface ActiveEnemy {
   hitFlashTimer: number;
   muzzleFlashTimer: number;
   lastPos: THREE.Vector3;
+  isBoss: boolean;
+  bossName?: string;
+  bossTitle?: string;
+  enraged: boolean;
   burstLeft: number;
   burstCooldown: number;
 }
@@ -311,12 +315,16 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
         ? 0xfde68a
         : mission.theme === 'citadel_rooftop'
         ? 0xbae6fd
+        : mission.theme === 'night_suburb'
+        ? 0x93c5fd
+        : mission.theme === 'alpine_bunker'
+        ? 0xffffff
         : 0xffedd5;
     const moteMat = new THREE.PointsMaterial({
       color: moteColor,
-      size: mission.theme === 'refinery' ? 0.11 : 0.08,
+      size: mission.theme === 'alpine_bunker' ? 0.13 : mission.theme === 'refinery' ? 0.11 : 0.08,
       transparent: true,
-      opacity: 0.55,
+      opacity: mission.theme === 'alpine_bunker' ? 0.78 : 0.55,
     });
     const motePoints = new THREE.Points(moteGeo, moteMat);
     scene.add(motePoints);
@@ -436,8 +444,13 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
           if ((c as THREE.Mesh).isMesh) enemyHitMeshes.push(c);
         });
 
+        const isBoss = def.role === 'boss_juggernaut' || def.role === 'boss_titan';
         const maxHp =
-          def.role === 'commander'
+          def.role === 'boss_titan'
+            ? 1250
+            : def.role === 'boss_juggernaut'
+            ? 780
+            : def.role === 'commander'
             ? 320
             : def.role === 'heavy'
             ? 185
@@ -453,19 +466,38 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
           peekOffset: new THREE.Vector3(def.peekOffset[0], def.peekOffset[1], def.peekOffset[2]),
           hp: maxHp,
           maxHp,
-          armorFactor: def.role === 'commander' ? 0.65 : def.role === 'heavy' ? 0.72 : 1.0,
+          armorFactor:
+            def.role === 'boss_titan'
+              ? 0.58
+              : def.role === 'boss_juggernaut'
+              ? 0.64
+              : def.role === 'commander'
+              ? 0.68
+              : def.role === 'heavy'
+              ? 0.72
+              : 1.0,
           alive: true,
           deathProgress: 0,
           spawnDelay: def.spawnDelay ?? 0.2,
           spawned: false,
           peekState: 'cover',
-          stateTimer: 0.7 + Math.random() * 1.1,
+          stateTimer: isBoss ? 0.65 : 0.7 + Math.random() * 1.1,
           hitFlashTimer: 0,
           muzzleFlashTimer: 0,
           lastPos: new THREE.Vector3(def.position[0], def.position[1], def.position[2]),
+          isBoss,
+          bossName: def.bossName,
+          bossTitle: def.bossTitle,
+          enraged: false,
           burstLeft: 0,
           burstCooldown: 0,
         });
+
+        if (isBoss) {
+          audioSynth.playBossAlert();
+          s.alertMessage = `¡JEFE FINAL: ${def.bossName ?? 'JUGGERNAUT'}!`;
+          s.alertTimer = 3.2;
+        }
       }
     };
 
@@ -601,6 +633,13 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
         });
       }
 
+      if (enemy.isBoss && !enemy.enraged && enemy.hp > 0 && enemy.hp <= enemy.maxHp * 0.5) {
+        enemy.enraged = true;
+        s.alertMessage = `¡${enemy.bossName ?? 'JEFE'} ENFURECIDO · FUEGO INTENSIFICADO!`;
+        s.alertTimer = 2.6;
+        audioSynth.playBossAlert();
+      }
+
       if (enemy.hp <= 0) {
         enemy.alive = false;
         if (enemy.rig.laserBeam) enemy.rig.laserBeam.visible = false;
@@ -608,11 +647,34 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
         s.combo += 1;
         s.comboTimer = 4.2;
         if (isHeadshot) s.headshots += 1;
-        const pts = (enemy.role === 'commander' ? 400 : enemy.role === 'heavy' ? 220 : 120) + (isHeadshot ? 80 : 0);
+        const pts =
+          (enemy.role === 'boss_titan'
+            ? 2000
+            : enemy.role === 'boss_juggernaut'
+            ? 1200
+            : enemy.role === 'commander'
+            ? 400
+            : enemy.role === 'heavy'
+            ? 220
+            : 120) + (isHeadshot ? 80 : 0);
         s.score += pts * Math.min(4, Math.max(1, s.combo));
         s.hitMarkerType = 'kill';
         s.hitMarkerTimer = 0.24;
         audioSynth.playHitmarker(isHeadshot, true);
+
+        if (enemy.isBoss) {
+          audioSynth.playExplosion();
+          s.shakeIntensity = Math.max(s.shakeIntensity, 0.5);
+          const bossPos = enemy.rig.root.position.clone().setY(1.6);
+          const expMesh = new THREE.Mesh(explosionGeo, explosionMat.clone());
+          expMesh.position.copy(bossPos);
+          scene.add(expMesh);
+          const expLight = new THREE.PointLight(0xff6b00, 32, 22, 1.5);
+          expLight.position.copy(bossPos);
+          scene.add(expLight);
+          explosions.push({ mesh: expMesh, light: expLight, life: 0.65, maxLife: 0.65 });
+          spawnSparks(bossPos, 20, true);
+        }
       } else {
         s.hitMarkerType = isHeadshot ? 'headshot' : 'normal';
         s.hitMarkerTimer = 0.16;
@@ -692,25 +754,57 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
           const hit = hits[0];
           spawnTracer(_v1, hit.point, false);
 
-          const uData = hit.object.userData;
-          if (uData && uData.enemyId) {
-            const enemy = activeEnemies.find((e) => e.id === uData.enemyId);
-            if (enemy && enemy.alive) {
-              registeredHitThisShot = true;
-              const isHead = uData.hitbox === 'head';
-              const armorMul = enemy.role === 'heavy' || enemy.role === 'commander' ? stats.armorPenetration * enemy.armorFactor : 1.0;
-              const dmg = Math.round(stats.damage * (isHead ? 2.5 : 1.0) * armorMul);
-              damageEnemy(enemy, dmg, isHead, hit.point);
-              spawnSparks(hit.point, isHead ? 7 : 4, true);
+          if (stats.isExplosive) {
+            // RPG-7 Explosive Detonation with Splash Damage!
+            registeredHitThisShot = true;
+            audioSynth.playExplosion();
+            s.shakeIntensity = Math.max(s.shakeIntensity, 0.42);
+            const expMesh = new THREE.Mesh(explosionGeo, explosionMat.clone());
+            expMesh.position.copy(hit.point);
+            scene.add(expMesh);
+            const expLight = new THREE.PointLight(0xff7722, 30, 20, 1.5);
+            expLight.position.copy(hit.point);
+            scene.add(expLight);
+            explosions.push({ mesh: expMesh, light: expLight, life: 0.55, maxLife: 0.55 });
+            spawnSparks(hit.point, 16, true);
+            const blastR = stats.blastRadius ?? 6.0;
+            for (const e of activeEnemies) {
+              if (!e.alive || !e.spawned) continue;
+              const dist = e.rig.root.position.distanceTo(hit.point);
+              if (dist <= blastR) {
+                const splashDmg = Math.round(stats.damage * (1 - (dist / (blastR * 1.15)) * 0.55));
+                damageEnemy(e, Math.max(40, splashDmg), false, e.rig.root.position.clone().setY(1.2));
+              }
             }
-          } else if (uData && uData.barrelId) {
-            const barrel = builtLevel.barrels.get(uData.barrelId);
-            if (barrel && !barrel.exploded) {
-              registeredHitThisShot = true;
-              detonateBarrel(barrel);
+            for (const barrel of builtLevel.barrels.values()) {
+              if (!barrel.exploded && barrel.position.distanceTo(hit.point) <= blastR) {
+                detonateBarrel(barrel);
+              }
             }
           } else {
-            spawnSparks(hit.point, 3, false);
+            const uData = hit.object.userData;
+            if (uData && uData.enemyId) {
+              const enemy = activeEnemies.find((e) => e.id === uData.enemyId);
+              if (enemy && enemy.alive) {
+                registeredHitThisShot = true;
+                const isHead = uData.hitbox === 'head';
+                const armorMul =
+                  enemy.role === 'heavy' || enemy.role === 'commander' || enemy.isBoss
+                    ? stats.armorPenetration * enemy.armorFactor
+                    : 1.0;
+                const dmg = Math.round(stats.damage * (isHead ? 2.5 : 1.0) * armorMul);
+                damageEnemy(enemy, dmg, isHead, hit.point);
+                spawnSparks(hit.point, isHead ? 7 : 4, true);
+              }
+            } else if (uData && uData.barrelId) {
+              const barrel = builtLevel.barrels.get(uData.barrelId);
+              if (barrel && !barrel.exploded) {
+                registeredHitThisShot = true;
+                detonateBarrel(barrel);
+              }
+            } else {
+              spawnSparks(hit.point, 3, false);
+            }
           }
         } else {
           _v2.copy(_raycaster.ray.origin).addScaledVector(_raycaster.ray.direction, 70);
@@ -1109,6 +1203,10 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
             enemy.rig.muzzleFlash.visible = false;
           }
 
+          if (enemy.rig.bossRotor) {
+            enemy.rig.bossRotor.rotation.z += dt * (enemy.peekState === 'telegraph' ? 28 : 8);
+          }
+
           // AI Peek / Shoot State Machine
           enemy.stateTimer -= dt;
           if (enemy.peekState === 'cover') {
@@ -1119,7 +1217,7 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
 
             if (enemy.stateTimer <= 0) {
               enemy.peekState = 'peeking';
-              enemy.stateTimer = enemy.role === 'sniper' ? 0.65 : 0.85;
+              enemy.stateTimer = enemy.role === 'sniper' ? 0.65 : enemy.isBoss ? 0.55 : 0.85;
             }
           } else if (enemy.peekState === 'peeking') {
             _v2.copy(enemy.basePos).add(enemy.peekOffset);
@@ -1128,9 +1226,17 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
 
             if (enemy.stateTimer <= 0) {
               enemy.peekState = 'telegraph';
-              enemy.stateTimer = enemy.role === 'sniper' ? 1.15 : 0.85;
-              enemy.burstLeft = enemy.role === 'sniper' ? 1 : enemy.role === 'commander' ? 4 : 3;
-              enemy.burstCooldown = 0.45;
+              enemy.stateTimer = enemy.role === 'sniper' ? 1.15 : enemy.isBoss ? 1.35 : 0.85;
+              enemy.burstLeft = enemy.isBoss
+                ? enemy.enraged
+                  ? 7
+                  : 5
+                : enemy.role === 'sniper'
+                ? 1
+                : enemy.role === 'commander'
+                ? 4
+                : 3;
+              enemy.burstCooldown = enemy.isBoss ? 0.35 : 0.45;
             }
           } else if (enemy.peekState === 'telegraph') {
             _v2.copy(enemy.basePos).add(enemy.peekOffset);
@@ -1146,7 +1252,13 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
               enemy.burstCooldown -= dt;
               if (enemy.burstCooldown <= 0) {
                 enemy.burstLeft -= 1;
-                enemy.burstCooldown = enemy.role === 'commander' ? 0.16 : 0.22;
+                enemy.burstCooldown = enemy.isBoss
+                  ? enemy.enraged
+                    ? 0.11
+                    : 0.15
+                  : enemy.role === 'commander'
+                  ? 0.16
+                  : 0.22;
 
                 // Enemy fires tracer toward player!
                 enemy.muzzleFlashTimer = 0.065;
@@ -1161,7 +1273,7 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
                   spawnTracer(_v1, _v2, true);
                   spawnSparks(_v2, 3, false);
                 } else {
-                  const hitChance = enemy.role === 'sniper' ? 0.72 : 0.48;
+                  const hitChance = enemy.role === 'sniper' ? 0.72 : enemy.isBoss ? 0.56 : 0.48;
                   const hitPlayer = Math.random() < hitChance;
                   _v2.copy(camera.position).add(
                     new THREE.Vector3(
@@ -1176,6 +1288,10 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
                     const dmg =
                       enemy.role === 'sniper'
                         ? 22
+                        : enemy.role === 'boss_titan'
+                        ? 15
+                        : enemy.role === 'boss_juggernaut'
+                        ? 13
                         : enemy.role === 'commander'
                         ? 13
                         : enemy.role === 'heavy'
@@ -1202,7 +1318,7 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
               }
             } else if (enemy.stateTimer <= 0) {
               enemy.peekState = 'cover';
-              enemy.stateTimer = 1.4 + Math.random() * 1.2;
+              enemy.stateTimer = enemy.isBoss ? (enemy.enraged ? 0.7 : 1.0) : 1.4 + Math.random() * 1.2;
               if (enemy.rig.laserBeam) enemy.rig.laserBeam.visible = false;
             }
           }
@@ -1257,6 +1373,7 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
         hudEmitTimer += dt;
         if (hudEmitTimer >= 0.04) {
           hudEmitTimer = 0;
+          const bossEnemy = activeEnemies.find((e) => e.isBoss && e.alive && e.spawned);
           callbacksRef.current.onHudUpdate({
             hp: Math.ceil(s.hp),
             maxHp: s.maxHp,
@@ -1287,6 +1404,15 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
             damageFlash: s.damageFlash,
             hitMarkerType: s.hitMarkerType,
             laserWarning: anyLaserWarning && !s.isCovering,
+            activeBoss: bossEnemy
+              ? {
+                  name: bossEnemy.bossName ?? 'JEFE BLINDADO',
+                  title: bossEnemy.bossTitle ?? 'Juggernaut de Asalto',
+                  hp: bossEnemy.hp,
+                  maxHp: bossEnemy.maxHp,
+                  enraged: bossEnemy.enraged,
+                }
+              : null,
           });
         }
       }

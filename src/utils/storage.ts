@@ -1,26 +1,25 @@
 import { DEFAULT_WEAPON_CONFIG, WEAPON_ORDER, WEAPONS } from '../data/weapons';
-import { PlayerProgress, WeaponCustomization, WeaponId } from '../types/game';
+import { PlayerProgress, RpgUpgrades, WeaponCustomization, WeaponId } from '../types/game';
 
-const STORAGE_KEY = 'sector_cero_progress_v1';
+const STORAGE_KEY = 'sector_cero_progress_v2';
 
 export function xpRequiredForLevel(level: number): number {
   return 100 + (level - 1) * 140;
 }
 
 export function createInitialProgress(): PlayerProgress {
-  const configs: Record<WeaponId, WeaponCustomization> = {
-    glock19: { ...DEFAULT_WEAPON_CONFIG },
-    mp5a3: { ...DEFAULT_WEAPON_CONFIG },
-    m4a1: { ...DEFAULT_WEAPON_CONFIG },
-    benelli_m4: { ...DEFAULT_WEAPON_CONFIG },
-    scar_h: { ...DEFAULT_WEAPON_CONFIG },
-  };
+  const configs = {} as Record<WeaponId, WeaponCustomization>;
+  for (const id of WEAPON_ORDER) {
+    configs[id] = { ...DEFAULT_WEAPON_CONFIG };
+  }
 
   return {
+    playerName: 'Operador-01',
+    serverUrl: '',
     level: 1,
     xp: 0,
-    credits: 350, // Starter credits so player can immediately try customizing starter weapons!
-    unlockedWeapons: ['glock19', 'mp5a3'],
+    credits: 450,
+    unlockedWeapons: ['glock19', 'mp5a3', 'rpg7'],
     ownedAttachments: {
       'optic:iron': true,
       'muzzle:standard': true,
@@ -31,12 +30,20 @@ export function createInitialProgress(): PlayerProgress {
     primaryWeapon: 'mp5a3',
     secondaryWeapon: 'glock19',
     completedMissions: {},
+    rpgClass: 'vanguardia',
+    rpgUpgrades: {
+      vitality: 0,
+      armor: 0,
+      firepower: 0,
+      agility: 0,
+    },
+    bestSurvivalRound: 0,
   };
 }
 
 export function loadProgress(): PlayerProgress {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('sector_cero_progress_v1');
     if (!raw) return createInitialProgress();
     const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
     const base = createInitialProgress();
@@ -54,13 +61,19 @@ export function loadProgress(): PlayerProgress {
       completedMissions: {
         ...(parsed.completedMissions || {}),
       },
+      rpgUpgrades: {
+        ...base.rpgUpgrades,
+        ...(parsed.rpgUpgrades || {}),
+      },
     };
-    // Ensure level-unlocked weapons are always unlocked
+    const unlocked = new Set<WeaponId>(merged.unlockedWeapons);
+    unlocked.add('rpg7');
     for (const id of WEAPON_ORDER) {
-      if (WEAPONS[id].unlockLevel <= merged.level && !merged.unlockedWeapons.includes(id)) {
-        merged.unlockedWeapons.push(id);
+      if (WEAPONS[id].unlockLevel <= merged.level) {
+        unlocked.add(id);
       }
     }
+    merged.unlockedWeapons = Array.from(unlocked);
     return merged;
   } catch {
     return createInitialProgress();
@@ -131,4 +144,56 @@ export function applyMissionRewards(
 
   saveProgress(next);
   return { next, leveledUp, newlyUnlockedWeapons };
+}
+
+export function applySurvivalRewards(
+  prev: PlayerProgress,
+  roundReached: number,
+  earnedCredits: number,
+  earnedXp: number
+): { next: PlayerProgress; leveledUp: boolean } {
+  let xp = prev.xp + earnedXp;
+  let level = prev.level;
+  let leveledUp = false;
+
+  while (xp >= xpRequiredForLevel(level)) {
+    xp -= xpRequiredForLevel(level);
+    level += 1;
+    leveledUp = true;
+  }
+
+  const unlockedSet = new Set<WeaponId>(prev.unlockedWeapons);
+  for (const id of WEAPON_ORDER) {
+    if (WEAPONS[id].unlockLevel <= level) unlockedSet.add(id);
+  }
+
+  const next: PlayerProgress = {
+    ...prev,
+    level,
+    xp,
+    credits: prev.credits + earnedCredits,
+    unlockedWeapons: Array.from(unlockedSet),
+    bestSurvivalRound: Math.max(prev.bestSurvivalRound, roundReached),
+  };
+  saveProgress(next);
+  return { next, leveledUp };
+}
+
+export function upgradeRpgAttribute(
+  prev: PlayerProgress,
+  stat: keyof RpgUpgrades,
+  cost: number,
+  maxRank: number
+): PlayerProgress | null {
+  if (prev.credits < cost || prev.rpgUpgrades[stat] >= maxRank) return null;
+  const next: PlayerProgress = {
+    ...prev,
+    credits: prev.credits - cost,
+    rpgUpgrades: {
+      ...prev.rpgUpgrades,
+      [stat]: prev.rpgUpgrades[stat] + 1,
+    },
+  };
+  saveProgress(next);
+  return next;
 }

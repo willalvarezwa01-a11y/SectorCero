@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Sector Cero</string>
+    <string name="title_activity_main">Sector Cero</string>
+    <string name="package_name">com.sectorcero.shooter</string>
+    <string name="custom_url_scheme">com.sectorcero.shooter</string>
+</resources>

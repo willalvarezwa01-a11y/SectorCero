@@ -1,0 +1,13 @@
+{
+	"appId": "com.sectorcero.shooter",
+	"appName": "Sector Cero",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https",
+		"cleartext": true
+	},
+	"android": {
+		"allowMixedContent": true,
+		"backgroundColor": "#090b0f"
+	}
+}

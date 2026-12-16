@@ -14,6 +14,7 @@ export interface BuiltEnemy {
   muzzlePoint: THREE.Object3D;
   muzzleFlash: THREE.Mesh;
   laserBeam?: THREE.Mesh;
+  bossRotor?: THREE.Group;
   hitMaterials: THREE.MeshStandardMaterial[];
   dispose: () => void;
 }
@@ -46,43 +47,54 @@ export function buildEnemy3D(
     return m;
   };
 
-  const isHeavy = role === 'heavy' || role === 'commander';
-  const isCommander = role === 'commander';
+  const isBossTitan = role === 'boss_titan';
+  const isBossJuggernaut = role === 'boss_juggernaut';
+  const isBoss = isBossTitan || isBossJuggernaut;
+  const isHeavy = role === 'heavy' || role === 'commander' || isBoss;
+  const isCommander = role === 'commander' || isBoss;
   const isSniper = role === 'sniper';
-  const scaleFactor = isCommander ? 1.2 : isHeavy ? 1.13 : 1.0;
+  const scaleFactor = isBossTitan
+    ? 1.48
+    : isBossJuggernaut
+    ? 1.36
+    : role === 'commander'
+    ? 1.2
+    : role === 'heavy'
+    ? 1.13
+    : 1.0;
 
   // Authentic military camouflage uniform per mission theater
   const camoTex =
     theme === 'desert_compound'
       ? textures.soldierDesert
-      : theme === 'citadel_rooftop' || theme === 'refinery'
+      : theme === 'citadel_rooftop' || theme === 'refinery' || theme === 'night_suburb' || theme === 'alpine_bunker'
       ? textures.soldierUrban
       : textures.soldierWoodland;
 
   const uniformMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: camoTex,
-      color: isCommander ? 0xb48a78 : 0xffffff,
-      roughness: 0.88,
-      metalness: 0.04,
+      color: isBossTitan ? 0x6b21a8 : isBossJuggernaut ? 0x7f1d1d : isCommander ? 0xb48a78 : 0xffffff,
+      roughness: 0.85,
+      metalness: isBoss ? 0.25 : 0.04,
     })
   );
 
   const armorMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.tacticalMolle,
-      color: isCommander ? 0xd97706 : isHeavy ? 0x4b5563 : 0x5c6352,
-      roughness: 0.5,
-      metalness: isCommander ? 0.65 : 0.35,
+      color: isBossTitan ? 0x1e293b : isBossJuggernaut ? 0x292524 : role === 'commander' ? 0xd97706 : isHeavy ? 0x4b5563 : 0x5c6352,
+      roughness: isBoss ? 0.35 : 0.5,
+      metalness: isBoss ? 0.78 : isCommander ? 0.65 : 0.35,
     })
   );
 
   const helmetMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: camoTex,
-      color: isCommander ? 0xf59e0b : isHeavy ? 0x3b4452 : 0xdbe3d4,
-      roughness: 0.42,
-      metalness: 0.32,
+      color: isBossTitan ? 0xdc2626 : isBossJuggernaut ? 0xb91c1c : role === 'commander' ? 0xf59e0b : isHeavy ? 0x3b4452 : 0xdbe3d4,
+      roughness: 0.38,
+      metalness: isBoss ? 0.65 : 0.32,
     })
   );
 
@@ -103,9 +115,9 @@ export function buildEnemy3D(
   );
 
   const visorMat = new THREE.MeshStandardMaterial({
-    color: isSniper ? 0xef4444 : isCommander ? 0xfde047 : isHeavy ? 0xf97316 : 0x38bdf8,
-    emissive: isSniper ? 0x991b1b : isCommander ? 0xb45309 : isHeavy ? 0xc2410c : 0x0369a1,
-    emissiveIntensity: 0.85,
+    color: isBoss ? 0xff2222 : isSniper ? 0xef4444 : isCommander ? 0xfde047 : isHeavy ? 0xf97316 : 0x38bdf8,
+    emissive: isBoss ? 0xdc2626 : isSniper ? 0x991b1b : isCommander ? 0xb45309 : isHeavy ? 0xc2410c : 0x0369a1,
+    emissiveIntensity: isBoss ? 1.4 : 0.85,
     roughness: 0.14,
     metalness: 0.85,
   });
@@ -253,6 +265,23 @@ export function buildEnemy3D(
     torsoGroup.add(collar, pauldronL, pauldronR);
   }
 
+  if (isBoss) {
+    const coreRing = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.085, 0.085, 0.04, 14)), maskMat);
+    coreRing.rotation.x = Math.PI / 2;
+    coreRing.position.set(0, 0.05, 0.175);
+    const coreGlow = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.055, 10, 10)), visorMat);
+    coreGlow.position.set(0, 0.05, 0.19);
+    const podL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.14, 0.24)), armorMat);
+    podL.position.set(0.29, 0.34, -0.04);
+    const podR = podL.clone();
+    podR.position.x = -0.29;
+    const podTipsL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.1, 0.03)), visorMat);
+    podTipsL.position.set(0.29, 0.34, 0.09);
+    const podTipsR = podTipsL.clone();
+    podTipsR.position.x = -0.29;
+    torsoGroup.add(coreRing, coreGlow, podL, podR, podTipsL, podTipsR);
+  }
+
   torsoGroup.traverse((c) => {
     if ((c as THREE.Mesh).isMesh) {
       c.userData = { enemyId, hitbox: 'body' };
@@ -358,41 +387,70 @@ export function buildEnemy3D(
   lGlove.position.set(-0.14, -0.1, 0.41);
   leftArm.add(lUpper, lElbow, lFore, lGlove);
 
-  const gunReceiver = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.054, 0.075, 0.44)), gunMat);
-  gunReceiver.position.set(0.1, -0.1, 0.34);
-  const gunStock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.095, 0.18)), maskMat);
-  gunStock.position.set(0.1, -0.11, 0.08);
-  const gunOptic = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.018, 0.018, isSniper ? 0.18 : 0.08, 12)), gunMat);
-  gunOptic.rotation.x = Math.PI / 2;
-  gunOptic.position.set(0.1, -0.04, 0.32);
-  const gunBarrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.014, isSniper ? 0.42 : 0.28, 12)), gunMat);
-  gunBarrel.rotation.x = Math.PI / 2;
-  gunBarrel.position.set(0.1, -0.09, isSniper ? 0.72 : 0.64);
-  const gunMag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.034, 0.14, 0.056)), maskMat);
-  gunMag.rotation.x = -0.18;
-  gunMag.position.set(0.1, -0.19, 0.41);
-  muzzlePoint.position.set(0.1, -0.09, isSniper ? 0.94 : 0.79);
+  let bossRotor: THREE.Group | undefined;
+  if (isBoss) {
+    const housing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.13, 0.42)), armorMat);
+    housing.position.set(0.08, -0.14, 0.32);
+    const drum = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.095, 0.095, 0.18, 12)), maskMat);
+    drum.rotation.z = Math.PI / 2;
+    drum.position.set(0.08, -0.24, 0.36);
+
+    bossRotor = new THREE.Group();
+    bossRotor.position.set(0.08, -0.14, 0.72);
+    for (let b = 0; b < 4; b++) {
+      const ang = (b / 4) * Math.PI * 2;
+      const miniBarrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.48, 8)), gunMat);
+      miniBarrel.rotation.x = Math.PI / 2;
+      miniBarrel.position.set(Math.cos(ang) * 0.032, Math.sin(ang) * 0.032, 0);
+      bossRotor.add(miniBarrel);
+    }
+    const clampRing = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.056, 0.056, 0.04, 12)), maskMat);
+    clampRing.rotation.x = Math.PI / 2;
+    clampRing.position.set(0, 0, 0.16);
+    bossRotor.add(clampRing);
+
+    muzzlePoint.position.set(0.08, -0.14, 1.0);
+    rightArm.add(housing, drum, bossRotor, muzzlePoint);
+  } else {
+    const gunReceiver = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.054, 0.075, 0.44)), gunMat);
+    gunReceiver.position.set(0.1, -0.1, 0.34);
+    const gunStock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.095, 0.18)), maskMat);
+    gunStock.position.set(0.1, -0.11, 0.08);
+    const gunOptic = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.018, 0.018, isSniper ? 0.18 : 0.08, 12)), gunMat);
+    gunOptic.rotation.x = Math.PI / 2;
+    gunOptic.position.set(0.1, -0.04, 0.32);
+    const gunBarrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.014, isSniper ? 0.42 : 0.28, 12)), gunMat);
+    gunBarrel.rotation.x = Math.PI / 2;
+    gunBarrel.position.set(0.1, -0.09, isSniper ? 0.72 : 0.64);
+    const gunMag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.034, 0.14, 0.056)), maskMat);
+    gunMag.rotation.x = -0.18;
+    gunMag.position.set(0.1, -0.19, 0.41);
+    muzzlePoint.position.set(0.1, -0.09, isSniper ? 0.94 : 0.79);
+    rightArm.add(gunReceiver, gunStock, gunOptic, gunBarrel, gunMag, muzzlePoint);
+  }
 
   // Enemy Muzzle Flash Star
   const flashMat = new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.9 });
   materials.push(flashMat);
-  const muzzleFlash = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.12, 0)), flashMat);
+  const muzzleFlash = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(isBoss ? 0.19 : 0.12, 0)), flashMat);
   muzzleFlash.position.copy(muzzlePoint.position);
   muzzleFlash.visible = false;
-
-  rightArm.add(gunReceiver, gunStock, gunOptic, gunBarrel, gunMag, muzzlePoint, muzzleFlash);
+  rightArm.add(muzzleFlash);
 
   let laserBeam: THREE.Mesh | undefined;
-  if (isSniper) {
+  if (isSniper || isBoss) {
     const laserMat = new THREE.MeshBasicMaterial({
       color: 0xff2222,
       transparent: true,
-      opacity: 0.55,
+      opacity: isBoss ? 0.7 : 0.55,
     });
     materials.push(laserMat);
-    laserBeam = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 30, 6)), laserMat);
+    laserBeam = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(isBoss ? 0.013 : 0.008, isBoss ? 0.013 : 0.008, 30, 6)),
+      laserMat
+    );
     laserBeam.rotation.x = Math.PI / 2;
-    laserBeam.position.set(0.1, -0.09, 15.94);
+    laserBeam.position.set(muzzlePoint.position.x, muzzlePoint.position.y, muzzlePoint.position.z + 15);
     laserBeam.visible = false;
     rightArm.add(laserBeam);
   }
@@ -424,6 +482,7 @@ export function buildEnemy3D(
     muzzlePoint,
     muzzleFlash,
     laserBeam,
+    bossRotor,
     hitMaterials,
     dispose: () => {
       geometries.forEach((g) => g.dispose());

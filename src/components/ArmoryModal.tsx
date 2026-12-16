@@ -105,11 +105,11 @@ export function ArmoryModal({ progress, onUpdateProgress, onClose }: ArmoryModal
   };
 
   const statRows = [
-    { label: 'Daño por impacto', value: stats.pellets > 1 ? `${stats.damage}×${stats.pellets}` : `${stats.damage}`, pct: Math.min(100, ((stats.damage * stats.pellets) / 160) * 100) },
-    { label: 'Cadencia (RPM)', value: `${stats.fireRateRpm}`, pct: Math.min(100, (stats.fireRateRpm / 800) * 100) },
-    { label: 'Control retroceso', value: `${Math.max(10, Math.round(100 - stats.recoilKick * 22))}%`, pct: Math.max(10, 100 - stats.recoilKick * 22) },
+    { label: 'Daño por impacto', value: stats.pellets > 1 ? `${stats.damage}×${stats.pellets}` : `${stats.damage}`, pct: Math.min(100, ((stats.damage * stats.pellets) / 280) * 100) },
+    { label: 'Cadencia (RPM)', value: `${stats.fireRateRpm}`, pct: Math.min(100, (stats.fireRateRpm / 960) * 100) },
+    { label: 'Control retroceso', value: `${Math.max(10, Math.round(100 - stats.recoilKick * 20))}%`, pct: Math.max(10, 100 - stats.recoilKick * 20) },
     { label: 'Precisión mira', value: `${Math.max(15, Math.round(100 - stats.adsSpreadDeg * 24))}%`, pct: Math.max(15, 100 - stats.adsSpreadDeg * 24) },
-    { label: 'Capacidad cargador', value: `${stats.magSize}`, pct: Math.min(100, (stats.magSize / 45) * 100) },
+    { label: 'Capacidad cargador', value: `${stats.magSize}`, pct: Math.min(100, (stats.magSize / 100) * 100) },
   ];
 
   return (

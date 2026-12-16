@@ -445,6 +445,278 @@ export function buildWeapon3D(
       brassRim.position.set(-0.034, 0.012, -0.07 + i * 0.024);
       magGroup.add(shell, brassRim);
     }
+  } else if (weaponId === 'kriss_vector') {
+    railY = 0.088;
+    opticZ = 0.01;
+    barrelZ = -0.29;
+    barrelY = 0.034;
+    handguardZ = -0.14;
+
+    const upper = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.048, 0.052, 0.31)), receiverMat);
+    upper.position.set(0, 0.052, -0.02);
+    const vHousing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.044, 0.105, 0.12)), polymerMat);
+    vHousing.rotation.x = -0.34;
+    vHousing.position.set(0, -0.012, -0.1);
+    const shroud = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.042, 0.042, 0.14)), darkSteelMat);
+    shroud.position.set(0, 0.04, -0.2);
+    root.add(upper, vHousing, shroud);
+
+    for (let z = 0.1; z >= -0.16; z -= 0.024) {
+      const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.009, 0.012)), darkSteelMat);
+      rail.position.set(0, 0.081, z);
+      root.add(rail);
+    }
+
+    addTacticalAccessories(0.076, -0.15, 0.034);
+    addTriggerAssembly(0, -0.01, 0.038);
+
+    const grip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.032, 0.11, 0.042)), polymerMat);
+    grip.rotation.x = 0.25;
+    grip.position.set(0, -0.056, 0.095);
+    const stockBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.02, 0.21)), darkSteelMat);
+    stockBar.position.set(0, 0.044, 0.21);
+    const butt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.038, 0.11, 0.026)), rubberMat);
+    butt.position.set(0, 0.014, 0.315);
+    root.add(grip, stockBar, butt);
+
+    const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.11, 14)), darkSteelMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, barrelY, -0.25);
+    root.add(barrel);
+
+    const bolt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.012, 0.018, 0.05)), chromeMat);
+    bolt.position.set(0.025, 0.052, -0.02);
+    boltGroup.add(bolt);
+
+    const magLen = config.magazine === 'extended' ? 0.22 : 0.155;
+    const mag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.025, magLen, 0.04)), darkSteelMat);
+    mag.rotation.x = -0.34;
+    mag.position.set(0, -0.08 - (config.magazine === 'extended' ? 0.028 : 0), -0.125);
+    magGroup.add(mag);
+  } else if (weaponId === 'ak47') {
+    railY = 0.084;
+    opticZ = 0.02;
+    barrelZ = -0.54;
+    barrelY = 0.04;
+    handguardZ = -0.23;
+
+    const receiver = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.056, 0.27)), receiverMat);
+    receiver.position.set(0, 0.034, 0.01);
+    const dustCover = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.023, 0.023, 0.24, 12, 1, false, 0, Math.PI)),
+      darkSteelMat
+    );
+    dustCover.rotation.z = Math.PI / 2;
+    dustCover.rotation.y = Math.PI / 2;
+    dustCover.position.set(0, 0.058, 0.02);
+    const railMount = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.012, 0.22)), darkSteelMat);
+    railMount.position.set(0, 0.078, 0.01);
+    root.add(receiver, dustCover, railMount);
+
+    const hgMat =
+      config.camo === 'black'
+        ? trackMat(new THREE.MeshStandardMaterial({ map: textures.woodCrate, color: 0x7c4a2d, roughness: 0.72 }))
+        : polymerMat;
+    const handguard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.052, 0.048, 0.23)), hgMat);
+    handguard.position.set(0, 0.03, -0.23);
+    const gasTube = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.22, 12)), darkSteelMat);
+    gasTube.rotation.x = Math.PI / 2;
+    gasTube.position.set(0, 0.062, -0.22);
+    root.add(handguard, gasTube);
+
+    addTacticalAccessories(0.072, -0.24, 0.036);
+    addTriggerAssembly(0, -0.01, 0.05);
+
+    const grip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.033, 0.115, 0.043)), polymerMat);
+    grip.rotation.x = 0.28;
+    grip.position.set(0, -0.058, 0.105);
+    const stock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.044, 0.11, 0.24)), hgMat);
+    stock.rotation.x = 0.06;
+    stock.position.set(0, 0.012, 0.26);
+    root.add(grip, stock);
+
+    const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.011, 0.013, 0.34, 14)), darkSteelMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, barrelY, -0.4);
+    const frontSight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.038, 0.022)), darkSteelMat);
+    frontSight.position.set(0, 0.064, -0.49);
+    root.add(barrel, frontSight);
+
+    const boltCarrier = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.015, 0.02, 0.07)), chromeMat);
+    boltCarrier.position.set(0.026, 0.044, -0.01);
+    const boltKnob = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.006, 0.006, 0.026, 8)), chromeMat);
+    boltKnob.rotation.z = Math.PI / 2;
+    boltKnob.position.set(0.038, 0.044, -0.02);
+    boltGroup.add(boltCarrier, boltKnob);
+
+    const magSegs = config.magazine === 'extended' ? 5 : 4;
+    for (let i = 0; i < magSegs; i++) {
+      const seg = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.028, 0.055, 0.062)), darkSteelMat);
+      seg.position.set(0, -0.042 - i * 0.046, -0.055 - i * 0.012);
+      seg.rotation.x = -0.15 - i * 0.09;
+      magGroup.add(seg);
+    }
+  } else if (weaponId === 'm24_sws') {
+    railY = 0.088;
+    opticZ = 0.02;
+    barrelZ = -0.68;
+    barrelY = 0.048;
+    handguardZ = -0.26;
+
+    const stockChassis = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.058, 0.56)), receiverMat);
+    stockChassis.position.set(0, 0.024, -0.02);
+    const buttStock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.048, 0.118, 0.25)), receiverMat);
+    buttStock.position.set(0, 0.014, 0.28);
+    const cheekPiece = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.046, 0.028, 0.14)), rubberMat);
+    cheekPiece.position.set(0, 0.075, 0.25);
+    const grip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.034, 0.11, 0.046)), polymerMat);
+    grip.rotation.x = 0.28;
+    grip.position.set(0, -0.052, 0.12);
+    root.add(stockChassis, buttStock, cheekPiece, grip);
+
+    const actionBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.22, 16)), darkSteelMat);
+    actionBody.rotation.x = Math.PI / 2;
+    actionBody.position.set(0, 0.05, -0.02);
+    const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.013, 0.017, 0.56, 16)), darkSteelMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, barrelY, -0.41);
+    const picRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.012, 0.18)), darkSteelMat);
+    picRail.position.set(0, 0.076, 0.01);
+    root.add(actionBody, barrel, picRail);
+
+    const bipodBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.024, 0.05)), darkSteelMat);
+    bipodBase.position.set(0, -0.008, -0.32);
+    const legL = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.007, 0.007, 0.19, 8)), darkSteelMat);
+    legL.rotation.x = Math.PI / 2;
+    legL.position.set(-0.028, -0.014, -0.4);
+    const legR = legL.clone();
+    legR.position.x = 0.028;
+    root.add(bipodBase, legL, legR);
+
+    addTriggerAssembly(0, -0.01, 0.06);
+
+    const boltBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.09, 12)), chromeMat);
+    boltBody.rotation.x = Math.PI / 2;
+    boltBody.position.set(0.015, 0.05, 0.02);
+    const boltHandle = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.01, 10, 10)), chromeMat);
+    boltHandle.position.set(0.036, 0.042, 0.04);
+    boltGroup.add(boltBody, boltHandle);
+
+    const magLen = config.magazine === 'extended' ? 0.13 : 0.08;
+    const mag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, magLen, 0.072)), darkSteelMat);
+    mag.position.set(0, -0.035 - (config.magazine === 'extended' ? 0.02 : 0), -0.02);
+    magGroup.add(mag);
+  } else if (weaponId === 'm249_saw') {
+    railY = 0.1;
+    opticZ = 0.02;
+    barrelZ = -0.6;
+    barrelY = 0.046;
+    handguardZ = -0.25;
+
+    const receiver = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.074, 0.078, 0.38)), receiverMat);
+    receiver.position.set(0, 0.048, -0.03);
+    const feedCover = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.072, 0.022, 0.22)), darkSteelMat);
+    feedCover.position.set(0, 0.092, 0.01);
+    const shroud = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.029, 0.032, 0.28, 12)), polymerMat);
+    shroud.rotation.x = Math.PI / 2;
+    shroud.position.set(0, 0.046, -0.31);
+    const carryHandle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.022, 0.12)), darkSteelMat);
+    carryHandle.position.set(0.032, 0.105, -0.2);
+    root.add(receiver, feedCover, shroud, carryHandle);
+
+    const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.015, 0.016, 0.36, 14)), darkSteelMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, barrelY, -0.44);
+    const gasTube = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.24, 10)), darkSteelMat);
+    gasTube.rotation.x = Math.PI / 2;
+    gasTube.position.set(0, 0.018, -0.34);
+    root.add(barrel, gasTube);
+
+    addTacticalAccessories(0.09, -0.28, 0.046);
+    addTriggerAssembly(0, -0.008, 0.06);
+
+    const grip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.036, 0.118, 0.048)), polymerMat);
+    grip.rotation.x = 0.24;
+    grip.position.set(0, -0.056, 0.11);
+    const stock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.056, 0.122, 0.24)), polymerMat);
+    stock.position.set(0, 0.026, 0.27);
+    root.add(grip, stock);
+
+    const bolt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.024, 0.072)), chromeMat);
+    bolt.position.set(0.038, 0.056, -0.02);
+    boltGroup.add(bolt);
+
+    const boxScale = config.magazine === 'extended' ? 1.2 : 1.0;
+    const boxMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3f4d36, roughness: 0.72, metalness: 0.15 }));
+    const ammoBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.088 * boxScale, 0.125 * boxScale, 0.12)), boxMat);
+    ammoBox.position.set(-0.01, -0.068, -0.04);
+    magGroup.add(ammoBox);
+    for (let i = 0; i < 4; i++) {
+      const round = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.0045, 0.0045, 0.042, 8)), brassMat);
+      round.rotation.x = Math.PI / 2;
+      round.position.set(-0.042, 0.01 + i * 0.014, -0.04);
+      magGroup.add(round);
+    }
+  } else if (weaponId === 'rpg7') {
+    railY = 0.11;
+    opticZ = -0.05;
+    barrelZ = -0.68;
+    barrelY = 0.052;
+    handguardZ = -0.18;
+
+    const tubeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: camoTex,
+        color: config.camo === 'black' ? 0x3f4d36 : 0xffffff,
+        roughness: 0.56,
+        metalness: 0.55,
+      })
+    );
+    const bakeliteMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.woodCrate,
+        color: 0x7c3e26,
+        roughness: 0.68,
+        metalness: 0.08,
+      })
+    );
+
+    const mainTube = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.72, 18)), tubeMat);
+    mainTube.rotation.x = Math.PI / 2;
+    mainTube.position.set(0, barrelY, -0.12);
+    const heatShield = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.28, 16)), bakeliteMat);
+    heatShield.rotation.x = Math.PI / 2;
+    heatShield.position.set(0, barrelY, 0.04);
+    const rearCone = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.056, 0.14, 16)), darkSteelMat);
+    rearCone.rotation.x = Math.PI / 2;
+    rearCone.position.set(0, barrelY, 0.31);
+    const frontCollar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.046, 0.04, 0.04, 16)), darkSteelMat);
+    frontCollar.rotation.x = Math.PI / 2;
+    frontCollar.position.set(0, barrelY, -0.49);
+    root.add(mainTube, heatShield, rearCone, frontCollar);
+
+    const gripF = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.034, 0.11, 0.044)), bakeliteMat);
+    gripF.rotation.x = 0.2;
+    gripF.position.set(0, -0.028, -0.16);
+    const gripR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.032, 0.1, 0.04)), polymerMat);
+    gripR.rotation.x = 0.22;
+    gripR.position.set(0, -0.025, 0.04);
+    const opticMount = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.03, 0.12)), darkSteelMat);
+    opticMount.position.set(0, 0.095, -0.05);
+    root.add(gripF, gripR, opticMount);
+
+    // PG-7V Anti-Tank Rocket Warhead loaded in front!
+    const warheadMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x4d5d44, roughness: 0.48, metalness: 0.45 }));
+    const rocketStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 12)), darkSteelMat);
+    rocketStem.rotation.x = Math.PI / 2;
+    rocketStem.position.set(0, barrelY, -0.56);
+    const warheadBody = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.055, 0.18, 16)), warheadMat);
+    warheadBody.rotation.x = -Math.PI / 2;
+    warheadBody.position.set(0, barrelY, -0.68);
+    const tipBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.025, 12)), brassMat);
+    tipBand.rotation.x = Math.PI / 2;
+    tipBand.position.set(0, barrelY, -0.77);
+    magGroup.add(rocketStem, warheadBody, tipBand);
   } else {
     // FN SCAR-H 7.62
     railY = 0.092;
@@ -506,7 +778,9 @@ export function buildWeapon3D(
   root.add(magGroup);
 
   // Muzzle Attachment
-  if (config.muzzle === 'suppressor') {
+  if (weaponId === 'rpg7') {
+    muzzlePoint.position.set(0, barrelY, -0.78);
+  } else if (config.muzzle === 'suppressor') {
     const supLen = weaponId === 'glock19' ? 0.145 : 0.185;
     const supRad = weaponId === 'benelli_m4' ? 0.025 : 0.022;
     const sup = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(supRad, supRad, supLen, 22)), darkSteelMat);

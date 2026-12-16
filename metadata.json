@@ -1,6 +1,6 @@
 {
   "name": "Sector Cero",
   "description": "Shooter táctico 3D en primera persona con control táctil, cobertura dinámica entre sectores, armas reales desbloqueables y personalización en armería 3D.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

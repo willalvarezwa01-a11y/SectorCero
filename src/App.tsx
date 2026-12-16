@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Award, Home, Play, RotateCcw, Wrench } from 'lucide-react';
+import { ARCameraMode } from './components/ARCameraMode';
 import { ArmoryModal } from './components/ArmoryModal';
 import { FloatingDamageEvent, GameEngineHandle, GameViewport3D } from './components/GameViewport3D';
 import { MainMenu } from './components/MainMenu';
 import { getShortWeaponName, MissionHUD } from './components/MissionHUD';
+import { RpgHubModal } from './components/RpgHubModal';
+import { SurvivalArena3D } from './components/SurvivalArena3D';
 import { MISSIONS } from './data/missions';
 import { WEAPONS } from './data/weapons';
 import { audioSynth } from './engine/audioSynth';
 import { HudSnapshot, MissionDef, PlayerProgress, WeaponId } from './types/game';
-import { applyMissionRewards, loadProgress, saveProgress } from './utils/storage';
+import { applyMissionRewards, applySurvivalRewards, loadProgress, saveProgress } from './utils/storage';
 
 type ScreenState =
   | { view: 'menu' }
   | { view: 'playing'; mission: MissionDef; runKey: number }
+  | { view: 'survival'; isOnline: boolean; roomCode: string; createNew: boolean; runKey: number }
+  | { view: 'ar'; runKey: number }
   | {
       view: 'summary';
       mission: MissionDef;
@@ -57,12 +62,14 @@ const INITIAL_HUD: HudSnapshot = {
   damageFlash: 0,
   hitMarkerType: 'none',
   laserWarning: false,
+  activeBoss: null,
 };
 
 export default function App() {
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
   const [screen, setScreen] = useState<ScreenState>({ view: 'menu' });
   const [armoryOpen, setArmoryOpen] = useState(false);
+  const [rpgHubOpen, setRpgHubOpen] = useState(false);
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
@@ -93,6 +100,17 @@ export default function App() {
       totalSectors: mission.sectors.length,
     });
     setScreen({ view: 'playing', mission, runKey: Date.now() });
+  }, []);
+
+  const handleSurvivalRewards = useCallback(
+    (roundReached: number, creditsEarned: number, xpEarned: number) => {
+      setProgress((prev) => applySurvivalRewards(prev, roundReached, creditsEarned, xpEarned).next);
+    },
+    []
+  );
+
+  const handleArRewards = useCallback((creditsEarned: number, xpEarned: number) => {
+    setProgress((prev) => applySurvivalRewards(prev, prev.bestSurvivalRound, creditsEarned, xpEarned).next);
   }, []);
 
   const handleFloatingDamage = useCallback((evt: FloatingDamageEvent) => {
@@ -187,7 +205,34 @@ export default function App() {
           muted={muted}
           onToggleMute={handleToggleMute}
           onOpenArmory={() => setArmoryOpen(true)}
+          onOpenRpgHub={() => setRpgHubOpen(true)}
+          onOpenArCamera={() => setScreen({ view: 'ar', runKey: Date.now() })}
           onStartMission={handleStartMission}
+        />
+      )}
+
+      {screen.view === 'survival' && (
+        <SurvivalArena3D
+          key={`surv-${screen.runKey}`}
+          progress={progress}
+          isOnline={screen.isOnline}
+          roomCode={screen.roomCode}
+          createNewRoom={screen.createNew}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onSaveRewards={handleSurvivalRewards}
+          onExit={() => setScreen({ view: 'menu' })}
+        />
+      )}
+
+      {screen.view === 'ar' && (
+        <ARCameraMode
+          key={`ar-${screen.runKey}`}
+          progress={progress}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onSaveRewards={handleArRewards}
+          onExit={() => setScreen({ view: 'menu' })}
         />
       )}
 
@@ -372,6 +417,34 @@ export default function App() {
           progress={progress}
           onUpdateProgress={handleUpdateProgress}
           onClose={() => setArmoryOpen(false)}
+        />
+      )}
+
+      {rpgHubOpen && (
+        <RpgHubModal
+          progress={progress}
+          onUpdateProgress={handleUpdateProgress}
+          onStartOfflineSurvival={() => {
+            setRpgHubOpen(false);
+            setScreen({
+              view: 'survival',
+              isOnline: false,
+              roomCode: '',
+              createNew: false,
+              runKey: Date.now(),
+            });
+          }}
+          onStartOnlineSurvival={(roomCode, createNew) => {
+            setRpgHubOpen(false);
+            setScreen({
+              view: 'survival',
+              isOnline: true,
+              roomCode,
+              createNew,
+              runKey: Date.now(),
+            });
+          }}
+          onClose={() => setRpgHubOpen(false)}
         />
       )}
     </div>
