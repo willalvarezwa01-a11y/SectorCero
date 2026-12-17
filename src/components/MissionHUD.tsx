@@ -2,7 +2,6 @@ import { useRef } from 'react';
 import { Crosshair, Pause, RotateCw, Shield, Volume2, VolumeX } from 'lucide-react';
 import { FloatingDamageEvent, GameEngineHandle } from './GameViewport3D';
 import { HudSnapshot } from '../types/game';
-import { WEAPONS } from '../data/weapons';
 
 interface MissionHUDProps {
   hud: HudSnapshot;
@@ -467,15 +466,4 @@ export function MissionHUD({
   );
 }
 
-export function getShortWeaponName(id: keyof typeof WEAPONS): string {
-  if (id === 'glock19') return 'Glock 19';
-  if (id === 'mp5a3') return 'MP5A3';
-  if (id === 'kriss_vector') return 'Vector .45';
-  if (id === 'm4a1') return 'M4A1';
-  if (id === 'ak47') return 'AK-47';
-  if (id === 'benelli_m4') return 'Benelli M4';
-  if (id === 'scar_h') return 'SCAR-H';
-  if (id === 'm24_sws') return 'M24 SWS';
-  if (id === 'm249_saw') return 'M249 SAW';
-  return 'RPG-7';
-}
+export { getShortWeaponName } from '../data/weapons';

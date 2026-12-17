@@ -106,6 +106,36 @@ class TacticalAudioSynth {
       duration = 0.14;
       noiseVol = 0.54;
       filterFreq = 3100;
+    } else if (weaponId === 'p90') {
+      startFreq = 215;
+      endFreq = 58;
+      duration = 0.085;
+      noiseVol = 0.35;
+      filterFreq = 3700;
+    } else if (weaponId === 'fn_fal') {
+      startFreq = 140;
+      endFreq = 32;
+      duration = 0.19;
+      noiseVol = 0.64;
+      filterFreq = 2500;
+    } else if (weaponId === 'spas12') {
+      startFreq = 128;
+      endFreq = 26;
+      duration = 0.25;
+      noiseVol = 0.76;
+      filterFreq = 1950;
+    } else if (weaponId === 'vss_vintorez') {
+      startFreq = 185;
+      endFreq = 48;
+      duration = 0.095;
+      noiseVol = 0.18;
+      filterFreq = 980;
+    } else if (weaponId === 'barrett_m82') {
+      startFreq = 92;
+      endFreq = 20;
+      duration = 0.38;
+      noiseVol = 0.88;
+      filterFreq = 2300;
     } else if (weaponId === 'rpg7') {
       startFreq = 98;
       endFreq = 32;
@@ -423,6 +453,288 @@ class TacticalAudioSynth {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.3);
+  }
+
+  public playTankCannon() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(84, now);
+    sub.frequency.exponentialRampToValueAtTime(20, now + 0.55);
+    sg.gain.setValueAtTime(0.55, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+    sub.connect(sg);
+    sg.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.6);
+
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1400, now);
+    lp.frequency.exponentialRampToValueAtTime(180, now + 0.45);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.68, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    n.connect(lp);
+    lp.connect(ng);
+    ng.connect(ctx.destination);
+    n.start(now);
+    n.stop(now + 0.52);
+  }
+
+  public playHeliRotorPulse() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    lp.frequency.setValueAtTime(145, now);
+    lp.Q.value = 1.6;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.14, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    n.connect(lp);
+    lp.connect(ng);
+    ng.connect(ctx.destination);
+    n.start(now);
+    n.stop(now + 0.095);
+  }
+
+  public playVehicleEngineTick(kind: 'tank' | 'heli' | 'jeep', speedRatio: number) {
+    if (kind === 'heli') {
+      this.playHeliRotorPulse();
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = kind === 'tank' ? 'sawtooth' : 'triangle';
+    const baseF = kind === 'tank' ? 42 + speedRatio * 26 : 62 + speedRatio * 54;
+    osc.frequency.setValueAtTime(baseF, now);
+    g.gain.setValueAtTime(kind === 'tank' ? 0.075 : 0.055, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  public playThunder() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(520, now);
+    lp.frequency.exponentialRampToValueAtTime(95, now + 1.15);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.02, now);
+    ng.gain.linearRampToValueAtTime(0.45, now + 0.08);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 1.18);
+    n.connect(lp);
+    lp.connect(ng);
+    ng.connect(ctx.destination);
+    n.start(now);
+    n.stop(now + 1.2);
+  }
+
+  public playRainTick() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2400, now);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.032, now);
+    g.gain.exponentialRampToValueAtTime(0.002, now + 0.35);
+    n.connect(hp);
+    hp.connect(g);
+    g.connect(ctx.destination);
+    n.start(now);
+    n.stop(now + 0.36);
+  }
+
+  public playGearEquip() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [390, 585].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now + idx * 0.06);
+      g.gain.setValueAtTime(0.14, now + idx * 0.06);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.14);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + idx * 0.06);
+      osc.stop(now + idx * 0.06 + 0.15);
+    });
+  }
+
+  public playAmmoPickup() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [680, 920].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(f, now + idx * 0.045);
+      g.gain.setValueAtTime(0.08, now + idx * 0.045);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.045 + 0.06);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + idx * 0.045);
+      osc.stop(now + idx * 0.045 + 0.07);
+    });
+  }
+
+  public playCoverSnap() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, now);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    n.connect(lp);
+    lp.connect(g);
+    g.connect(ctx.destination);
+    n.start(now);
+    n.stop(now + 0.12);
+  }
+
+  public playEmptyClick() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(1150, now);
+    osc.frequency.exponentialRampToValueAtTime(450, now + 0.025);
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.032);
+  }
+
+  // Procedural Tactical Soundtrack Sequencer
+  private musicTimer: number | null = null;
+  private musicEnabled = true;
+  private musicStep = 0;
+
+  public setMusicEnabled(enabled: boolean) {
+    this.musicEnabled = enabled;
+    if (!enabled) this.stopMusic();
+  }
+
+  public isMusicEnabled(): boolean {
+    return this.musicEnabled;
+  }
+
+  public startMusic(mode: 'menu' | 'combat' = 'combat') {
+    this.stopMusic();
+    if (this.muted || !this.musicEnabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const stepMs = mode === 'combat' ? 240 : 420;
+    const bassPattern =
+      mode === 'combat'
+        ? [55, 55, 65.41, 55, 73.42, 55, 82.41, 65.41]
+        : [55, 0, 65.41, 0, 49, 0, 61.74, 0];
+    const leadPattern =
+      mode === 'combat'
+        ? [220, 0, 261.63, 329.63, 0, 293.66, 261.63, 196]
+        : [220, 0, 0, 329.63, 0, 0, 261.63, 0];
+
+    this.musicStep = 0;
+    this.musicTimer = window.setInterval(() => {
+      if (this.muted || !this.musicEnabled) return;
+      const c = this.ensureContext();
+      if (!c) return;
+      const now = c.currentTime;
+      const idx = this.musicStep % bassPattern.length;
+      const bassHz = bassPattern[idx];
+      const leadHz = leadPattern[idx];
+
+      if (bassHz > 0) {
+        const osc = c.createOscillator();
+        const lp = c.createBiquadFilter();
+        const g = c.createGain();
+        osc.type = mode === 'combat' ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(bassHz, now);
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(mode === 'combat' ? 260 : 180, now);
+        g.gain.setValueAtTime(mode === 'combat' ? 0.055 : 0.04, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + stepMs * 0.0009);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(c.destination);
+        osc.start(now);
+        osc.stop(now + stepMs * 0.00095);
+      }
+
+      if (leadHz > 0) {
+        const osc = c.createOscillator();
+        const g = c.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(leadHz, now);
+        g.gain.setValueAtTime(mode === 'combat' ? 0.025 : 0.018, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + stepMs * 0.0012);
+        osc.connect(g);
+        g.connect(c.destination);
+        osc.start(now);
+        osc.stop(now + stepMs * 0.0013);
+      }
+
+      if (mode === 'combat' && idx % 2 === 0 && this.noiseBuffer) {
+        const n = c.createBufferSource();
+        n.buffer = this.noiseBuffer;
+        const hp = c.createBiquadFilter();
+        hp.type = idx % 4 === 0 ? 'lowpass' : 'highpass';
+        hp.frequency.setValueAtTime(idx % 4 === 0 ? 180 : 3200, now);
+        const ng = c.createGain();
+        ng.gain.setValueAtTime(idx % 4 === 0 ? 0.045 : 0.022, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+        n.connect(hp);
+        hp.connect(ng);
+        ng.connect(c.destination);
+        n.start(now);
+        n.stop(now + 0.085);
+      }
+
+      this.musicStep += 1;
+    }, stepMs);
+  }
+
+  public stopMusic() {
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
   }
 }
 

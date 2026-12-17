@@ -1,14 +1,31 @@
 export type WeaponId =
   | 'glock19'
   | 'mp5a3'
+  | 'p90'
   | 'kriss_vector'
   | 'm4a1'
   | 'ak47'
+  | 'fn_fal'
   | 'benelli_m4'
+  | 'spas12'
   | 'scar_h'
+  | 'vss_vintorez'
   | 'm24_sws'
+  | 'barrett_m82'
   | 'm249_saw'
   | 'rpg7';
+
+export type GearTier = 0 | 1 | 2 | 3;
+export type WeatherType = 'clear' | 'rain' | 'fog' | 'sandstorm';
+export type VehicleKind = 'tank' | 'heli' | 'jeep';
+
+export interface TacticalGearState {
+  vestLevel: GearTier;
+  helmetLevel: GearTier;
+  helmetHp: number;
+  maxHelmetHp: number;
+  packLevel: GearTier;
+}
 
 export type OpticId = 'iron' | 'red_dot' | 'holo' | 'acog_2x';
 export type MuzzleId = 'standard' | 'suppressor' | 'compensator';
@@ -157,10 +174,12 @@ export type ArenaMode = 'survival' | 'pvp' | 'battle_royale';
 export type HudControlId =
   | 'joystick'
   | 'fire'
+  | 'fireLeft'
   | 'ads'
   | 'reload'
   | 'jump'
   | 'crouch'
+  | 'cover'
   | 'sprint'
   | 'skill'
   | 'grenade'

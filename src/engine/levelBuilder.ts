@@ -1275,6 +1275,12 @@ export interface BuiltSurvivalArena {
   barrels: Map<string, BarrelInstance>;
   jumpPads: ArenaJumpPad[];
   coverSpots: { x: number; z: number }[];
+  coverParapets: { x: number; z: number; radius: number }[];
+  lights: {
+    hemi: THREE.HemisphereLight;
+    sun: THREE.DirectionalLight;
+    fill: THREE.DirectionalLight;
+  };
   getFloorHeightAt: (x: number, z: number) => number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   update: (elapsed: number) => void;
@@ -1297,6 +1303,7 @@ export function buildSurvivalArenaScene(
   const jumpPads: ArenaJumpPad[] = [];
   const floorSurfaces: ArenaFloorSurface[] = [];
   const coverSpots: { x: number; z: number }[] = [];
+  const coverParapets: { x: number; z: number; radius: number }[] = [];
   const extraTextures: THREE.Texture[] = [];
   const updaters: ((elapsed: number) => void)[] = [];
   let propSeq = 0;
@@ -1310,25 +1317,9 @@ export function buildSurvivalArenaScene(
     return m;
   };
 
-  // Bright Sunlit Daytime 220x220m Interactive Tactical Valley!
-  scene.background = new THREE.Color(0xc6e2f7);
-  scene.fog = new THREE.FogExp2(0xc6e2f7, 0.0019);
-
-  const sky = createSkyDome('#1a65bf', '#69b7ed', '#dceeff');
-  sky.mesh.scale.setScalar(2.35);
-  root.add(sky.mesh);
-  geometries.push(sky.geo);
-  materials.push(sky.mat);
-  extraTextures.push(sky.tex);
-
-  // Visible Daytime Sun Disc
-  const sunDisc = new THREE.Mesh(
-    trackGeo(new THREE.CircleGeometry(24, 28)),
-    trackMat(new THREE.MeshBasicMaterial({ color: 0xfff8dc, fog: false }))
-  );
-  sunDisc.position.set(170, 210, -280);
-  sunDisc.lookAt(0, 2, 0);
-  root.add(sunDisc);
+  // Dynamic Sky & Atmosphere (driven by weatherSystem.ts) on 440x440m Tactical Valley
+  scene.background = new THREE.Color(0x63a6db);
+  scene.fog = new THREE.Fog(0x63a6db, 85, 340);
 
   const hemi = new THREE.HemisphereLight(0xbce3ff, 0x4d7337, 1.05);
   root.add(hemi);
@@ -1388,47 +1379,63 @@ export function buildSurvivalArenaScene(
   const amberGlowMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
   const cyanGlowMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
   const limeGlowMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x22c55e }));
-  const redBeaconMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
 
-  // Huge Valley Floor (520x520 lush grass meadow)
-  const ground = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(520, 520)), grassMat);
+  // Massive 440x440m Playable Valley Floor (780x780 visual terrain)
+  const ground = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(780, 780)), grassMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   root.add(ground);
   shootableWorldMeshes.push(ground);
 
-  // Paved Crossroads & Dirt Patrol Trails spanning ±108m
-  const roadNS = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(11, 218)), asphaltMat);
+  // Paved Crossroads & Outer Ring Highway spanning ±212m for Tanks & Jeeps
+  const roadNS = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(13, 430)), asphaltMat);
   roadNS.rotation.x = -Math.PI / 2;
   roadNS.position.set(0, 0.015, 0);
   roadNS.receiveShadow = true;
-  const roadEW = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(218, 11)), asphaltMat);
+  const roadEW = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(430, 13)), asphaltMat);
   roadEW.rotation.x = -Math.PI / 2;
   roadEW.position.set(0, 0.02, 0);
   roadEW.receiveShadow = true;
-  const plazaPad = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(21, 36)), concreteMat);
+  const plazaPad = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(24, 36)), concreteMat);
   plazaPad.rotation.x = -Math.PI / 2;
   plazaPad.position.set(0, 0.025, 0);
   plazaPad.receiveShadow = true;
-  const ringTrail = new THREE.Mesh(trackGeo(new THREE.RingGeometry(62, 68, 56)), dirtMat);
-  ringTrail.rotation.x = -Math.PI / 2;
-  ringTrail.position.set(0, 0.012, 0);
-  root.add(roadNS, roadEW, plazaPad, ringTrail);
+  const ringTrailInner = new THREE.Mesh(trackGeo(new THREE.RingGeometry(64, 71, 56)), dirtMat);
+  ringTrailInner.rotation.x = -Math.PI / 2;
+  ringTrailInner.position.set(0, 0.012, 0);
+  const ringTrailOuter = new THREE.Mesh(trackGeo(new THREE.RingGeometry(134, 143, 64)), asphaltMat);
+  ringTrailOuter.rotation.x = -Math.PI / 2;
+  ringTrailOuter.position.set(0, 0.014, 0);
+  root.add(roadNS, roadEW, plazaPad, ringTrailInner, ringTrailOuter);
 
-  // Sparkling River running along West Valley (x = -38) with 4 Walkable Bridges!
-  const riverBed = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(7.5, 224)), riverMat);
+  // Helipads for Player Attack Helicopters (East & West Bases)
+  for (const [hx, hz] of [
+    [112, -28],
+    [-114, 34],
+  ]) {
+    const padDisc = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(9.5, 28)), concreteMat);
+    padDisc.rotation.x = -Math.PI / 2;
+    padDisc.position.set(hx, 0.026, hz);
+    const padRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(7.6, 8.3, 28)), amberGlowMat);
+    padRing.rotation.x = -Math.PI / 2;
+    padRing.position.set(hx, 0.032, hz);
+    root.add(padDisc, padRing);
+  }
+
+  // Wide Sparkling River along West Sector (x = -68) with 6 Tank-Grade Walkable Bridges!
+  const riverBed = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(10.5, 444)), riverMat);
   riverBed.rotation.x = -Math.PI / 2;
-  riverBed.position.set(-38, 0.01, 0);
+  riverBed.position.set(-68, 0.01, 0);
   root.add(riverBed);
-  for (const bz of [-72, -24, 24, 72]) {
-    const bridgeDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(11.5, 0.16, 6.4)), woodMat);
-    bridgeDeck.position.set(-38, 0.08, bz);
+  for (const bz of [-165, -100, -40, 0, 56, 130]) {
+    const bridgeDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(15.0, 0.2, 8.5)), concreteMat);
+    bridgeDeck.position.set(-68, 0.09, bz);
     bridgeDeck.receiveShadow = true;
     root.add(bridgeDeck);
-    const railN = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(11.5, 0.65, 0.2)), steelMat);
-    railN.position.set(-38, 0.45, bz - 3.1);
+    const railN = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(15.0, 0.72, 0.24)), steelMat);
+    railN.position.set(-68, 0.46, bz - 4.1);
     const railS = railN.clone();
-    railS.position.set(-38, 0.45, bz + 3.1);
+    railS.position.set(-68, 0.46, bz + 4.1);
     root.add(railN, railS);
   }
 
@@ -1752,46 +1759,160 @@ export function buildSurvivalArenaScene(
     coverSpots.push({ x: vx + (vx >= 0 ? -3.0 : 3.0), z: vz });
   };
 
-  // Natural Perimeter Cliff Hills & Forest Ridge ringing the 220x220m Valley
-  for (let i = 0; i < 28; i++) {
-    const ang = (i / 28) * Math.PI * 2;
-    const hRad = 148 + (i % 3) * 18;
+  // Enterable Multi-Door Tactical Structure (walk inside, fight indoors, shoot through doors/windows!)
+  const addEnterableBuilding = (
+    bx: number,
+    bz: number,
+    w: number,
+    d: number,
+    h: number,
+    doors: ('N' | 'S' | 'E' | 'W')[],
+    useBrick: boolean
+  ) => {
+    const wallMat = useBrick ? houseBrickMat : houseStuccoMat;
+    const wallT = 0.55;
+    const doorW = 3.2;
+
+    // Interior Concrete Slab Floor
+    const floor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, 0.18, d)), concreteMat);
+    floor.position.set(bx, 0.09, bz);
+    floor.receiveShadow = true;
+    root.add(floor);
+    shootableWorldMeshes.push(floor);
+
+    // Roof Overhang (no ground collider so players walk freely underneath)
+    const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.5, 0.36, d + 0.5)), steelMat);
+    roof.position.set(bx, h + 0.18, bz);
+    roof.castShadow = enableShadows;
+    roof.receiveShadow = true;
+    root.add(roof);
+    shootableWorldMeshes.push(roof);
+
+    // North & South Walls (with optional central doorway + lintel)
+    for (const side of ['N', 'S'] as const) {
+      const wz = side === 'N' ? bz - d / 2 : bz + d / 2;
+      if (doors.includes(side)) {
+        const segW = (w - doorW) / 2;
+        addColliderBox(segW, h, wallT, bx - doorW / 2 - segW / 2, 0, wz, wallMat, true);
+        addColliderBox(segW, h, wallT, bx + doorW / 2 + segW / 2, 0, wz, wallMat, true);
+        // Header lintel above doorway (2.75m clearance)
+        addColliderBox(doorW, Math.max(0.8, h - 2.85), wallT, bx, 2.85, wz, concreteMat, false);
+      } else {
+        addColliderBox(w, h, wallT, bx, 0, wz, wallMat, true);
+      }
+    }
+
+    // East & West Walls
+    for (const side of ['W', 'E'] as const) {
+      const wx = side === 'W' ? bx - w / 2 : bx + w / 2;
+      if (doors.includes(side)) {
+        const segD = (d - doorW) / 2;
+        addColliderBox(wallT, h, segD, wx, 0, bz - doorW / 2 - segD / 2, wallMat, true);
+        addColliderBox(wallT, h, segD, wx, 0, bz + doorW / 2 + segD / 2, wallMat, true);
+        addColliderBox(wallT, Math.max(0.8, h - 2.85), doorW, wx, 2.85, bz, concreteMat, false);
+      } else {
+        addColliderBox(wallT, h, d, wx, 0, bz, wallMat, true);
+      }
+    }
+
+    // Interior Tactical Cover Table / Parapet + Crate
+    addDestructibleArenaBox(2.4, 1.15, 0.75, bx - 1.5, 0.18, bz, sandbagMat, 'sandbag', 140, true);
+    coverParapets.push({ x: bx - 1.5, z: bz, radius: 2.6 });
+    addDestructibleArenaBox(1.2, 1.1, 1.2, bx + 2.4, 0.18, bz + 1.4, woodMat, 'wood', 80, true);
+    coverSpots.push({ x: bx, z: bz });
+  };
+
+  // Waist-high Tactical Parapet Wall / Sandbag Bunker registered for Player Cover Button!
+  const addParapetWall = (
+    px: number,
+    pz: number,
+    len: number,
+    horizontal: boolean,
+    useConcrete: boolean
+  ) => {
+    const w = horizontal ? len : 1.05;
+    const d = horizontal ? 1.05 : len;
+    addDestructibleArenaBox(
+      w,
+      1.18,
+      d,
+      px,
+      0,
+      pz,
+      useConcrete ? concreteMat : sandbagMat,
+      useConcrete ? 'concrete' : 'sandbag',
+      useConcrete ? 210 : 145,
+      true
+    );
+    coverParapets.push({ x: px, z: pz, radius: Math.max(2.7, len * 0.55) });
+  };
+
+  // Natural Perimeter Cliff Hills & Forest Ridge ringing the 440x440m Valley
+  for (let i = 0; i < 40; i++) {
+    const ang = (i / 40) * Math.PI * 2;
+    const hRad = 258 + (i % 4) * 20;
     const hill = new THREE.Mesh(
-      trackGeo(new THREE.ConeGeometry(34 + (i % 4) * 9, 22 + (i % 4) * 8, 7)),
+      trackGeo(new THREE.ConeGeometry(44 + (i % 4) * 12, 32 + (i % 4) * 10, 7)),
       i % 2 === 0 ? grassMat : rockFieldMat
     );
-    hill.position.set(Math.cos(ang) * hRad, 8, Math.sin(ang) * hRad);
+    hill.position.set(Math.cos(ang) * hRad, 11, Math.sin(ang) * hRad);
     hill.rotation.y = i * 0.55;
     root.add(hill);
   }
-  // Low tactical sandbag boundary markers near ±108m perimeter (destructible!)
-  for (let p = -84; p <= 84; p += 42) {
-    addDestructibleArenaBox(7.0, 1.15, 1.2, p, 0, -106, sandbagMat, 'sandbag', 140);
-    addDestructibleArenaBox(7.0, 1.15, 1.2, p, 0, 106, sandbagMat, 'sandbag', 140);
-    addDestructibleArenaBox(1.2, 1.15, 7.0, -106, 0, p, sandbagMat, 'sandbag', 140);
-    addDestructibleArenaBox(1.2, 1.15, 7.0, 106, 0, p, sandbagMat, 'sandbag', 140);
+
+  // Defensive Perimeter Parapets & Checkpoints around ±210m borders
+  for (let p = -170; p <= 170; p += 56) {
+    addParapetWall(p, -206, 8.5, true, false);
+    addParapetWall(p, 206, 8.5, true, false);
+    addParapetWall(-206, p, 8.5, false, false);
+    addParapetWall(206, p, 8.5, false, false);
   }
 
-  // Central Helipad + Destructible Tactical Cover Ring
+  // Central Helipad + Defensive Parapet Ring
   const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(4.8, 5.4, 36)), amberGlowMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(0, 0.035, 0);
   root.add(ring);
-  addDestructibleArenaBox(4.0, 1.35, 1.1, 0, 0, 9.5, sandbagMat, 'sandbag', 120, true);
-  addDestructibleArenaBox(4.0, 1.35, 1.1, 0, 0, -9.5, sandbagMat, 'sandbag', 120, true);
-  addDestructibleArenaBox(1.2, 1.35, 4.2, -10.5, 0, 0, concreteMat, 'concrete', 160, true);
-  addDestructibleArenaBox(1.2, 1.35, 4.2, 10.5, 0, 0, concreteMat, 'concrete', 160, true);
+  addParapetWall(0, 9.5, 4.6, true, false);
+  addParapetWall(0, -9.5, 4.6, true, false);
+  addParapetWall(-10.5, 0, 4.6, false, true);
+  addParapetWall(10.5, 0, 4.6, false, true);
+
+  // Mid-range & Highway Defensive Parapet Trenches across the 440x440m Map
+  addParapetWall(-28, -28, 6.2, true, true);
+  addParapetWall(28, 28, 6.2, true, true);
+  addParapetWall(-44, 42, 6.5, false, false);
+  addParapetWall(46, -40, 6.5, false, false);
+  addParapetWall(0, -116, 7.5, true, true);
+  addParapetWall(0, 118, 7.5, true, true);
+  addParapetWall(-122, 0, 7.5, false, true);
+  addParapetWall(124, 0, 7.5, false, true);
+  addParapetWall(-90, -135, 7.0, true, false);
+  addParapetWall(95, -132, 7.0, true, false);
+  addParapetWall(-95, 136, 7.0, true, false);
+  addParapetWall(92, 138, 7.0, true, false);
+
+  // 6 Large Enterable Multi-Door Tactical Buildings!
+  addEnterableBuilding(0, -56, 15, 13, 4.2, ['N', 'S', 'E'], true);
+  addEnterableBuilding(96, -68, 18, 15, 4.5, ['S', 'W', 'E'], false);
+  addEnterableBuilding(16, 86, 16, 14, 4.2, ['N', 'S', 'W'], true);
+  addEnterableBuilding(-104, -22, 15, 14, 4.2, ['E', 'N', 'S'], false);
+  addEnterableBuilding(-116, 98, 16, 14, 4.3, ['N', 'E'], true);
+  addEnterableBuilding(116, 54, 15, 14, 4.4, ['W', 'N'], false);
 
   // Elevated High-Ground Tactical Bunkers + Ramps!
   addElevatedPlatformWithRamp(-22, 0, 7.5, 7.5, 2.7, 'south');
   addElevatedPlatformWithRamp(26, -24, 8.0, 8.0, 2.9, 'west');
-  addElevatedPlatformWithRamp(0, -68, 9.0, 7.5, 3.0, 'south');
+  addElevatedPlatformWithRamp(0, -148, 10.0, 8.5, 3.2, 'south');
+  addElevatedPlatformWithRamp(142, 0, 9.0, 8.5, 3.2, 'west');
 
-  // 4 Kinetic Jump Pads for aerial flanks
+  // 6 Kinetic Jump Pads across inner & outer quadrants
   addJumpPad('jp_nw', -46, -46, 15.0);
   addJumpPad('jp_ne', 46, -46, 15.0);
   addJumpPad('jp_sw', -46, 46, 15.0);
   addJumpPad('jp_se', 46, 46, 15.0);
+  addJumpPad('jp_far_n', -142, -142, 16.5);
+  addJumpPad('jp_far_s', 142, 142, 16.5);
 
   // Rotating Radar Tower at North-East Hilltop
   const radarTower = new THREE.Group();
@@ -1805,74 +1926,79 @@ export function buildSurvivalArenaScene(
     radarDish.rotation.y = t * 1.1;
   });
 
-  // 4 Expanded Valley Sectors across ±105m: Villages, Cargo Yards, Fuel Depots & Watchtowers
-  // 1) East Village
+  // 4 Expanded Valley Sectors across ±185m: Villages, Cargo Yards, Fuel Depots & Watchtowers
+  // 1) East Sector & Suburbs
   addArenaHouse(54, -20, 9.5, 7.0, 11.5, true, true);
   addArenaHouse(62, 18, 8.8, 6.4, 10.5, false, true);
-  addArenaHouse(38, 40, 9.0, 7.2, 11.0, true, false);
-  addArenaHouse(36, -54, 8.6, 6.6, 10.0, false, true);
-  addArenaHouse(84, -4, 9.2, 7.2, 11.0, true, true);
-  // 2) West Timber & River Outpost
-  addArenaHouse(-58, -18, 8.8, 6.6, 10.5, false, true);
-  addArenaHouse(-56, 30, 9.2, 7.0, 11.5, true, true);
-  addArenaHouse(-54, -58, 8.4, 6.2, 10.0, false, false);
-  addArenaHouse(-86, 6, 9.0, 7.0, 11.0, false, true);
-  // 3) North & South Compounds
-  addArenaHouse(-16, -64, 9.8, 7.4, 11.5, true, false);
-  addArenaHouse(18, 62, 9.4, 7.2, 11.0, false, true);
-  addArenaHouse(-2, 86, 10.0, 7.6, 11.5, true, true);
+  addArenaHouse(158, -110, 10.2, 7.6, 12.0, true, true);
+  addArenaHouse(165, 115, 9.6, 7.4, 11.0, false, true);
+  addArenaHouse(178, -8, 10.0, 7.5, 11.5, true, false);
+  // 2) West River & Timber Villages
+  addArenaHouse(-92, 18, 8.8, 6.6, 10.5, false, true);
+  addArenaHouse(-156, -42, 9.6, 7.2, 11.5, true, true);
+  addArenaHouse(-162, 62, 9.4, 7.0, 11.0, false, false);
+  addArenaHouse(-145, -162, 10.0, 7.4, 12.0, true, true);
+  // 3) Far North & South Compounds
+  addArenaHouse(-36, -158, 9.8, 7.4, 11.5, true, false);
+  addArenaHouse(54, -166, 9.4, 7.2, 11.0, false, true);
+  addArenaHouse(-38, 164, 10.0, 7.6, 11.5, true, true);
+  addArenaHouse(52, 168, 9.6, 7.4, 11.0, false, true);
 
-  // Destructible Supply Crates & Low Concrete Walls across Midfield Lanes
+  // Destructible Supply Crates & Low Concrete Walls across Mid & Outer Lanes
   const destructibleSpots: [number, number, DestructibleKind, number, number][] = [
     [-16, 10, 'wood', 1.5, 65],
     [16, -10, 'wood', 1.5, 65],
     [-12, -28, 'wood', 1.6, 70],
     [14, 28, 'wood', 1.6, 70],
-    [32, 14, 'concrete', 2.6, 145],
-    [-30, -34, 'concrete', 2.6, 145],
-    [48, -36, 'sandbag', 3.4, 115],
-    [-52, 48, 'sandbag', 3.4, 115],
+    [32, 14, 'concrete', 2.8, 145],
+    [-30, -34, 'concrete', 2.8, 145],
+    [48, -36, 'sandbag', 3.6, 115],
+    [-52, 48, 'sandbag', 3.6, 115],
     [68, 42, 'wood', 1.8, 75],
-    [-70, -42, 'wood', 1.8, 75],
-    [0, -44, 'concrete', 3.6, 150],
-    [0, 44, 'concrete', 3.6, 150],
-    [-74, 34, 'wood', 1.8, 70],
-    [74, -34, 'wood', 1.8, 70],
+    [-108, -72, 'concrete', 3.4, 150],
+    [108, -110, 'sandbag', 3.8, 125],
+    [-112, 142, 'concrete', 3.4, 150],
+    [134, 92, 'wood', 2.0, 80],
+    [-172, -108, 'sandbag', 4.0, 130],
+    [172, 156, 'concrete', 3.8, 160],
+    [0, -40, 'concrete', 3.8, 150],
+    [0, 44, 'concrete', 3.8, 150],
   ];
   for (const [dx, dz, kind, w, hp] of destructibleSpots) {
     const mat = kind === 'wood' ? woodMat : kind === 'concrete' ? concreteMat : sandbagMat;
     addDestructibleArenaBox(w, 1.28, 1.2, dx, 0, dz, mat, kind, hp, true);
+    coverParapets.push({ x: dx, z: dz, radius: Math.max(2.4, w * 0.6) });
   }
 
-  // Shipping Containers across Midfield
+  // Shipping Containers across Midfield & Cargo Yards
   addColliderBox(3.0, 2.7, 7.6, -16, 0, -16, containerBlueMat);
   addColliderBox(3.0, 2.7, 7.6, 16, 0, -16, containerRustMat);
   addColliderBox(7.6, 2.7, 3.0, -16, 0, 18, containerOliveMat);
   addColliderBox(7.6, 2.7, 3.0, 16, 0, 18, containerBlueMat);
   addColliderBox(3.2, 2.8, 7.6, 40, 0, -8, containerRustMat);
-  addColliderBox(7.6, 2.8, 3.2, -60, 0, 4, containerOliveMat);
-  addColliderBox(3.2, 2.8, 7.6, 0, 0, -34, containerBlueMat);
-  addColliderBox(3.2, 2.8, 7.6, -16, 0, 48, containerRustMat);
-  addColliderBox(7.6, 2.8, 3.2, 68, 0, 62, containerOliveMat);
-  addColliderBox(7.6, 2.8, 3.2, -68, 0, -64, containerBlueMat);
+  addColliderBox(7.6, 2.8, 3.2, -135, 0, 8, containerOliveMat);
+  addColliderBox(3.2, 2.8, 7.6, 0, 0, -94, containerBlueMat);
+  addColliderBox(3.2, 2.8, 7.6, -18, 0, 128, containerRustMat);
+  addColliderBox(7.6, 2.8, 3.2, 148, 0, -148, containerOliveMat);
+  addColliderBox(7.6, 2.8, 3.2, -148, 0, 148, containerBlueMat);
 
   // Cylindrical Fuel Silos
   for (const [fx, fz] of [
-    [-26, -48],
-    [28, 50],
-    [66, -48],
-    [-68, 66],
+    [-26, -88],
+    [28, 110],
+    [136, -98],
+    [-138, 126],
   ]) {
-    const tank = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(3.3, 3.3, 7.4, 18)), steelMat);
-    tank.position.set(fx, 3.7, fz);
+    const tank = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(3.5, 3.5, 7.8, 18)), steelMat);
+    tank.position.set(fx, 3.9, fz);
     tank.castShadow = enableShadows;
     root.add(tank);
     shootableWorldMeshes.push(tank);
-    colliders.push({ minX: fx - 3.3, maxX: fx + 3.3, minZ: fz - 3.3, maxZ: fz + 3.3, height: 7.4, active: true });
-    coverSpots.push({ x: fx + 4.4, z: fz });
+    colliders.push({ minX: fx - 3.5, maxX: fx + 3.5, minZ: fz - 3.5, maxZ: fz + 3.5, height: 7.8, active: true });
+    coverSpots.push({ x: fx + 4.6, z: fz });
   }
 
-  // 14 Explosive Fuel Barrels near key choke points!
+  // 22 Explosive Fuel Barrels near key compounds & road junctions
   const barrelCoords: [number, number][] = [
     [-8.5, -13],
     [8.5, 13],
@@ -1880,141 +2006,98 @@ export function buildSurvivalArenaScene(
     [14.5, -15],
     [-33, 2],
     [34, -6],
-    [-52, -12],
-    [50, 14],
-    [-22, -40],
-    [22, 40],
-    [-4, -62],
-    [6, 58],
-    [68, -22],
-    [-72, 22],
+    [-88, -12],
+    [88, -60],
+    [-22, -48],
+    [22, 46],
+    [-4, -108],
+    [6, 112],
+    [108, 46],
+    [-108, 92],
+    [-148, -116],
+    [148, 116],
+    [-162, 12],
+    [162, -12],
+    [0, -156],
+    [0, 156],
+    [76, -152],
+    [-76, 152],
   ];
   barrelCoords.forEach(([bx, bz], idx) => addArenaBarrel(`arena_barrel_${idx}`, bx, bz));
 
-  // Destructible Vehicles parked around the 220x220 valley roads
+  // Destructible Parked Ambient Trucks around the 440x440 valley roads
   addArenaVehicle(-10, -24, 0.35, 0x3f4d36);
   addArenaVehicle(11, 24, -0.4, 0xb91c1c);
   addArenaVehicle(34, 10, 1.35, 0x1d4ed8);
   addArenaVehicle(-26, 34, -0.65, 0x8f7a58);
-  addArenaVehicle(8, -76, 0.9, 0x334155);
-  addArenaVehicle(-64, -38, 0.2, 0xd97706);
-  addArenaVehicle(78, 36, -0.45, 0x0f766e);
-  addArenaVehicle(-78, -74, 0.75, 0x475569);
+  addArenaVehicle(8, -126, 0.9, 0x334155);
+  addArenaVehicle(-118, -58, 0.2, 0xd97706);
+  addArenaVehicle(128, 36, -0.45, 0x0f766e);
+  addArenaVehicle(-134, -138, 0.75, 0x475569);
 
-  // 4 Outer Quadrant Watchtowers with Glass Windows
+  // 4 Outer Quadrant Watchtowers at ±168m with Glass Windows
   for (const [wx, wz] of [
-    [-82, -82],
-    [82, -82],
-    [-82, 82],
-    [82, 82],
+    [-168, -168],
+    [168, -168],
+    [-168, 168],
+    [168, 168],
   ]) {
-    addColliderBox(3.2, 7.6, 3.2, wx, 0, wz, steelMat, true);
-    addDestructibleArenaBox(2.4, 1.4, 0.22, wx, 6.2, wz + 1.65, glassWallMat, 'glass', 35);
-    const beacon = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.38, 8, 8)), amberGlowMat);
-    beacon.position.set(wx, 8.2, wz);
+    addColliderBox(3.4, 8.2, 3.4, wx, 0, wz, steelMat, true);
+    addDestructibleArenaBox(2.4, 1.4, 0.22, wx, 6.4, wz + 1.75, glassWallMat, 'glass', 35);
+    const beacon = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.45, 8, 8)), amberGlowMat);
+    beacon.position.set(wx, 8.9, wz);
     root.add(beacon);
   }
 
-  // 58 Composite Oak & Pine Trees with trunk colliders across the huge valley
-  const treeSpots: [number, number, boolean, number][] = [
-    [-12, 8, true, 1.1],
-    [13, -7, false, 1.15],
-    [-20, -10, true, 1.2],
-    [21, 10, false, 1.1],
-    [-24, 20, false, 1.05],
-    [25, -28, true, 1.25],
-    [-10, -38, false, 1.15],
-    [12, 36, true, 1.2],
-    [-24, -56, true, 1.15],
-    [24, -58, false, 1.2],
-    [-26, 56, false, 1.15],
-    [28, 58, true, 1.2],
-    [-42, -30, true, 1.2],
-    [-42, 16, false, 1.1],
-    [-42, 48, true, 1.25],
-    [-42, -62, false, 1.15],
-    [-62, -26, true, 1.3],
-    [-64, 14, false, 1.2],
-    [-66, 44, true, 1.15],
-    [-66, -46, false, 1.25],
-    [40, -28, false, 1.2],
-    [40, 22, true, 1.15],
-    [42, 54, false, 1.25],
-    [44, -58, true, 1.1],
-    [62, -16, true, 1.25],
-    [64, 28, false, 1.2],
-    [66, -48, false, 1.3],
-    [64, 48, true, 1.15],
-    [-6, 62, true, 1.15],
-    [8, -64, false, 1.25],
-    [-4, -22, false, 0.95],
-    [18, 28, true, 1.1],
-    [-18, -28, true, 1.05],
-    [34, -4, false, 1.15],
-    [-28, 8, true, 1.1],
-    [54, -2, true, 1.2],
-    [-58, -6, false, 1.15],
-    [0, 68, false, 1.25],
-    [0, -68, true, 1.25],
-    [-70, 0, true, 1.3],
-    [70, 0, false, 1.3],
-    [-52, 68, false, 1.2],
-    [52, -68, true, 1.2],
-    [-68, 28, false, 1.15],
-    [68, -28, true, 1.15],
-    [-28, 68, true, 1.2],
-    [28, -68, false, 1.2],
-    [-46, -2, true, 1.1],
-    [46, 38, false, 1.15],
-    [-16, 32, false, 1.05],
-    [16, -34, true, 1.05],
-    [-62, -68, false, 1.25],
-    [62, 68, true, 1.25],
-    [-72, -34, true, 1.2],
-    [72, 34, false, 1.2],
-    [-38, -72, false, 1.25],
-    [38, 72, true, 1.25],
-    [72, -10, true, 1.15],
-  ];
+  // 92 Composite Oak & Pine Trees across the 440x440m Valley
+  for (let i = 0; i < 92; i++) {
+    const ang = (i / 92) * Math.PI * 2 + (i % 5) * 0.22;
+    const rad = 28 + ((i * 37) % 168);
+    const tx = Math.cos(ang) * rad;
+    const tz = Math.sin(ang) * rad;
+    // Keep paved N-S / E-W roads and river bed clear
+    if (Math.abs(tx) < 11 || Math.abs(tz) < 11 || Math.abs(tx + 68) < 9.5) continue;
+    // Keep helipads clear
+    if (Math.hypot(tx - 112, tz + 28) < 14 || Math.hypot(tx + 114, tz - 34) < 14) continue;
 
-  for (const [tx, tz, isOak, sc] of treeSpots) {
+    const isOak = i % 2 === 0;
+    const sc = 1.05 + (i % 4) * 0.14;
     const tree = new THREE.Group();
     tree.position.set(tx, 0, tz);
     tree.scale.setScalar(sc);
-    const trunk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.44, 3.1, 8)), trunkMat);
-    trunk.position.y = 1.55;
+    const trunk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.3, 0.46, 3.2, 8)), trunkMat);
+    trunk.position.y = 1.6;
     trunk.castShadow = enableShadows;
     tree.add(trunk);
     if (isOak) {
-      const cMain = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(2.15, 1)), oakLeafMat);
-      cMain.position.set(0, 4.2, 0);
+      const cMain = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(2.2, 1)), oakLeafMat);
+      cMain.position.set(0, 4.3, 0);
       cMain.castShadow = enableShadows;
       const cL = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(1.45, 1)), pineLeafMat);
-      cL.position.set(-1.15, 3.6, 0.45);
+      cL.position.set(-1.15, 3.7, 0.45);
       const cR = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(1.4, 1)), oakLeafMat);
-      cR.position.set(1.15, 3.7, -0.45);
+      cR.position.set(1.15, 3.8, -0.45);
       tree.add(cMain, cL, cR);
     } else {
       for (let k = 0; k < 3; k++) {
-        const cone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(2.2 - k * 0.45, 3.1 - k * 0.35, 7)), pineLeafMat);
-        cone.position.y = 3.3 + k * 1.45;
+        const cone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(2.25 - k * 0.45, 3.1 - k * 0.35, 7)), pineLeafMat);
+        cone.position.y = 3.4 + k * 1.45;
         cone.castShadow = enableShadows;
         tree.add(cone);
       }
     }
     root.add(tree);
-    // Register trunk collider so players and bots navigate smoothly around trees
     colliders.push({ minX: tx - 0.55, maxX: tx + 0.55, minZ: tz - 0.55, maxZ: tz + 0.55, height: 3.2, active: true });
   }
 
-  // Instanced Bushes (110) & Boulders (70) across the 220x220 Valley
+  // Instanced Bushes (160) & Boulders (100) across 440x440m Valley
   const dummy = new THREE.Object3D();
-  const bushCount = 110;
+  const bushCount = 160;
   const bushGeo = trackGeo(new THREE.DodecahedronGeometry(1.0, 1));
   const bushInst = new THREE.InstancedMesh(bushGeo, bushLeafMat, bushCount);
   for (let i = 0; i < bushCount; i++) {
     const ang = (i / bushCount) * Math.PI * 2 + (i % 5) * 0.4;
-    const rad = 16 + ((i * 23) % 86);
+    const rad = 20 + ((i * 29) % 175);
     const bx = Math.cos(ang) * rad;
     const bz = Math.sin(ang) * rad;
     dummy.position.set(bx, 0.55, bz);
@@ -2030,18 +2113,18 @@ export function buildSurvivalArenaScene(
   bushInst.computeBoundingSphere();
   root.add(bushInst);
 
-  const rockCount = 70;
-  const rockGeo = trackGeo(new THREE.DodecahedronGeometry(1.15, 0));
+  const rockCount = 100;
+  const rockGeo = trackGeo(new THREE.DodecahedronGeometry(1.2, 0));
   const rockInst = new THREE.InstancedMesh(rockGeo, rockFieldMat, rockCount);
   for (let i = 0; i < rockCount; i++) {
     const ang = (i / rockCount) * Math.PI * 2 + 0.35;
-    const rad = 22 + ((i * 29) % 82);
+    const rad = 24 + ((i * 31) % 176);
     const rx = Math.cos(ang) * rad;
     const rz = Math.sin(ang) * rad;
-    dummy.position.set(rx, 0.55, rz);
+    dummy.position.set(rx, 0.58, rz);
     dummy.rotation.set(i * 0.4, i * 1.1, 0);
-    const sc = 0.75 + (i % 4) * 0.35;
-    dummy.scale.set(sc * 1.3, sc * 0.75, sc);
+    const sc = 0.8 + (i % 4) * 0.38;
+    dummy.scale.set(sc * 1.3, sc * 0.78, sc);
     dummy.updateMatrix();
     rockInst.setMatrixAt(i, dummy.matrix);
     rockInst.setColorAt(i, new THREE.Color().setHSL(0.08, 0.1, 0.44 + (i % 4) * 0.06));
@@ -2051,20 +2134,20 @@ export function buildSurvivalArenaScene(
   rockInst.computeBoundingSphere();
   root.add(rockInst);
 
-  // Living Sky: Fluffy Drifting Clouds, Circling Bird Flock & Patrol Helicopter
+  // Living Sky: Fluffy Drifting Clouds & Circling Bird Flock (Patrol Heli is now a player-driveable fleet!)
   const clouds: { group: THREE.Group; baseX: number; speed: number }[] = [];
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 16; i++) {
     const cg = new THREE.Group();
-    const baseX = -210 + i * 32;
-    cg.position.set(baseX, 68 + (i % 3) * 9, -155 + (i % 5) * 72);
+    const baseX = -320 + i * 42;
+    cg.position.set(baseX, 82 + (i % 3) * 12, -260 + (i % 5) * 120);
     for (let p = 0; p < 3; p++) {
-      const puff = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(7.6 - p * 1.5, 1)), cloudMat);
-      puff.position.set((p - 1) * 5.8, p === 1 ? 1.6 : 0, (p % 2) * 2);
-      puff.scale.set(1.6, 0.55, 1.1);
+      const puff = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(9.2 - p * 1.6, 1)), cloudMat);
+      puff.position.set((p - 1) * 6.5, p === 1 ? 1.8 : 0, (p % 2) * 2.5);
+      puff.scale.set(1.7, 0.55, 1.15);
       cg.add(puff);
     }
     root.add(cg);
-    clouds.push({ group: cg, baseX, speed: 1.4 + (i % 3) * 0.5 });
+    clouds.push({ group: cg, baseX, speed: 1.8 + (i % 3) * 0.6 });
   }
 
   const birdMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x1e293b, side: THREE.DoubleSide }));
@@ -2077,29 +2160,12 @@ export function buildSurvivalArenaScene(
     wingR.position.x = 0.32;
     bg.add(wingL, wingR);
     root.add(bg);
-    birds.push({ group: bg, ang: i * 0.55, rad: 38 + (i % 4) * 16, alt: 22 + (i % 3) * 4, speed: 0.24 + (i % 2) * 0.1 });
+    birds.push({ group: bg, ang: i * 0.55, rad: 48 + (i % 4) * 22, alt: 24 + (i % 3) * 5, speed: 0.22 + (i % 2) * 0.1 });
   }
-
-  const heli = new THREE.Group();
-  const hBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.9, 1.5, 4.8)), steelMat);
-  const hTail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.5, 4.0)), steelMat);
-  hTail.position.set(0, 0.2, -3.9);
-  const hGlass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.5, 0.9, 1.4)), cyanGlowMat);
-  hGlass.position.set(0, -0.1, 2.2);
-  const hHub = new THREE.Group();
-  hHub.position.set(0, 1.0, 0);
-  hHub.add(
-    new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.6, 0.06, 0.3)), steelMat),
-    new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.3, 0.06, 7.6)), steelMat)
-  );
-  const hStrobe = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.26, 8, 8)), redBeaconMat);
-  hStrobe.position.set(0, 0.7, -5.5);
-  heli.add(hBody, hTail, hGlass, hHub, hStrobe);
-  root.add(heli);
 
   updaters.push((t) => {
     for (const c of clouds) {
-      c.group.position.x = ((c.baseX + t * c.speed + 230) % 460) - 230;
+      c.group.position.x = ((c.baseX + t * c.speed + 340) % 680) - 340;
     }
     for (const b of birds) {
       const a = b.ang + t * b.speed;
@@ -2109,12 +2175,6 @@ export function buildSurvivalArenaScene(
       b.group.children[0].rotation.z = 0.25 + flap;
       b.group.children[1].rotation.z = -0.25 - flap;
     }
-    const ha = t * 0.16;
-    heli.position.set(Math.cos(ha) * 76, 38 + Math.sin(t * 1.1) * 1.0, Math.sin(ha) * 76);
-    heli.rotation.y = -ha;
-    heli.rotation.z = 0.14;
-    hHub.rotation.y = t * 22;
-    hStrobe.visible = Math.sin(t * 8) > 0;
   });
 
   // Supply / RPG Station Pad near spawn (0, 0, 22)
@@ -2146,8 +2206,14 @@ export function buildSurvivalArenaScene(
     barrels,
     jumpPads,
     coverSpots,
+    coverParapets,
+    lights: {
+      hemi,
+      sun: keyLight,
+      fill: rimLight,
+    },
     getFloorHeightAt,
-    bounds: { minX: -110, maxX: 110, minZ: -110, maxZ: 110 },
+    bounds: { minX: -214, maxX: 214, minZ: -214, maxZ: 214 },
     update: (elapsed: number) => {
       radarRing.position.y = 1.4 + Math.sin(elapsed * 2.5) * 0.16;
       radarRing.rotation.z = elapsed * 1.1;

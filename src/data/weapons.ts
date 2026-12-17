@@ -51,6 +51,26 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     adsFov: 54,
     armorPenetration: 0.86,
   },
+  p90: {
+    id: 'p90',
+    name: 'FN P90 Tactical',
+    caliber: '5.7×28mm SS190',
+    category: 'Subfusil',
+    description:
+      'PDW futurista con cargador superior horizontal de 50 cartuchos perforantes de alta velocidad y movilidad extrema.',
+    unlockLevel: 1,
+    fireMode: 'auto',
+    damage: 26,
+    pellets: 1,
+    fireRateRpm: 920,
+    magSize: 50,
+    reloadTimeSec: 1.85,
+    recoilKick: 0.72,
+    spreadDeg: 1.45,
+    adsSpreadDeg: 0.26,
+    adsFov: 52,
+    armorPenetration: 1.15,
+  },
   kriss_vector: {
     id: 'kriss_vector',
     name: 'KRISS Vector .45',
@@ -113,6 +133,26 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     adsFov: 48,
     armorPenetration: 1.25,
   },
+  fn_fal: {
+    id: 'fn_fal',
+    name: 'FN FAL Para 7.62',
+    caliber: '7.62×51mm NATO',
+    category: 'Rifle Táctico',
+    description:
+      'Fusil de batalla semiautomático/automático pesado de largo alcance. Excelente penetración de blindaje y precisión sostenida.',
+    unlockLevel: 1,
+    fireMode: 'auto',
+    damage: 62,
+    pellets: 1,
+    fireRateRpm: 460,
+    magSize: 20,
+    reloadTimeSec: 1.95,
+    recoilKick: 1.95,
+    spreadDeg: 1.3,
+    adsSpreadDeg: 0.14,
+    adsFov: 46,
+    armorPenetration: 1.42,
+  },
   benelli_m4: {
     id: 'benelli_m4',
     name: 'Benelli M4 Tactical',
@@ -133,6 +173,26 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     adsSpreadDeg: 2.7,
     adsFov: 56,
     armorPenetration: 1.0,
+  },
+  spas12: {
+    id: 'spas12',
+    name: 'Franchi SPAS-12',
+    caliber: 'Calibre 12 Magnum',
+    category: 'Escopeta',
+    description:
+      'Escopeta táctica icónica con escudo térmico perforado y culata plegable. Descarga 9 postas pesadas ideales para asaltar edificios.',
+    unlockLevel: 2,
+    fireMode: 'semi',
+    damage: 23,
+    pellets: 9,
+    fireRateRpm: 260,
+    magSize: 8,
+    reloadTimeSec: 2.15,
+    recoilKick: 3.3,
+    spreadDeg: 4.1,
+    adsSpreadDeg: 2.4,
+    adsFov: 55,
+    armorPenetration: 1.08,
   },
   scar_h: {
     id: 'scar_h',
@@ -155,6 +215,26 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     adsFov: 45,
     armorPenetration: 1.38,
   },
+  vss_vintorez: {
+    id: 'vss_vintorez',
+    name: 'VSS Vintorez',
+    caliber: '9×39mm SP-6 Subsónico',
+    category: 'Francotirador',
+    description:
+      'Rifle de tirador selecto integralmente silenciado. Disparo automático sigiloso de alto poder perforante a media y larga distancia.',
+    unlockLevel: 2,
+    fireMode: 'auto',
+    damage: 74,
+    pellets: 1,
+    fireRateRpm: 420,
+    magSize: 16,
+    reloadTimeSec: 1.75,
+    recoilKick: 1.35,
+    spreadDeg: 0.9,
+    adsSpreadDeg: 0.06,
+    adsFov: 38,
+    armorPenetration: 1.48,
+  },
   m24_sws: {
     id: 'm24_sws',
     name: 'Remington M24 SWS',
@@ -175,6 +255,26 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     adsSpreadDeg: 0.03,
     adsFov: 34,
     armorPenetration: 1.6,
+  },
+  barrett_m82: {
+    id: 'barrett_m82',
+    name: 'Barrett M82A1 .50',
+    caliber: '.50 BMG Antimaterial',
+    category: 'Francotirador',
+    description:
+      'Fusil antimaterial semiautomático calibre .50. Destroza vehículos, blindajes Nivel 3 y objetivos a más de 400 metros.',
+    unlockLevel: 3,
+    fireMode: 'semi',
+    damage: 225,
+    pellets: 1,
+    fireRateRpm: 110,
+    magSize: 10,
+    reloadTimeSec: 2.65,
+    recoilKick: 4.4,
+    spreadDeg: 1.8,
+    adsSpreadDeg: 0.02,
+    adsFov: 30,
+    armorPenetration: 1.9,
   },
   m249_saw: {
     id: 'm249_saw',
@@ -224,15 +324,55 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
 export const WEAPON_ORDER: WeaponId[] = [
   'glock19',
   'mp5a3',
+  'p90',
   'kriss_vector',
   'm4a1',
   'ak47',
+  'fn_fal',
   'benelli_m4',
+  'spas12',
   'scar_h',
+  'vss_vintorez',
   'm24_sws',
+  'barrett_m82',
   'm249_saw',
   'rpg7',
 ];
+
+export function getShortWeaponName(id: WeaponId): string {
+  switch (id) {
+    case 'glock19':
+      return 'Glock 19';
+    case 'mp5a3':
+      return 'MP5A3';
+    case 'p90':
+      return 'FN P90';
+    case 'kriss_vector':
+      return 'Vector .45';
+    case 'm4a1':
+      return 'M4A1';
+    case 'ak47':
+      return 'AK-47';
+    case 'fn_fal':
+      return 'FN FAL';
+    case 'benelli_m4':
+      return 'Benelli M4';
+    case 'spas12':
+      return 'SPAS-12';
+    case 'scar_h':
+      return 'SCAR-H';
+    case 'vss_vintorez':
+      return 'VSS Vintorez';
+    case 'm24_sws':
+      return 'M24 SWS';
+    case 'barrett_m82':
+      return 'Barrett .50';
+    case 'm249_saw':
+      return 'M249 SAW';
+    case 'rpg7':
+      return 'RPG-7';
+  }
+}
 
 export const OPTIC_OPTIONS: AttachmentOption<OpticId>[] = [
   { id: 'iron', name: 'Miras de Hierro', subtitle: 'Estándar de fábrica', cost: 0, requiredLevel: 1 },
@@ -276,7 +416,7 @@ export function computeWeaponStats(id: WeaponId, config: WeaponCustomization): C
   let damageMul = 1.0;
   let magSize = base.magSize;
   let reloadTimeSec = base.reloadTimeSec;
-  let suppressed = false;
+  let suppressed = id === 'vss_vintorez';
 
   if (config.optic === 'red_dot') {
     adsSpreadMul *= 0.72;
@@ -301,8 +441,11 @@ export function computeWeaponStats(id: WeaponId, config: WeaponCustomization): C
   }
 
   if (config.magazine === 'extended') {
-    if (id === 'benelli_m4') magSize = 10;
+    if (id === 'benelli_m4' || id === 'spas12') magSize = 11;
     else if (id === 'm24_sws') magSize = 8;
+    else if (id === 'barrett_m82') magSize = 14;
+    else if (id === 'vss_vintorez') magSize = 24;
+    else if (id === 'p90') magSize = 65;
     else if (id === 'm249_saw') magSize = 150;
     else if (id === 'rpg7') magSize = 2;
     else magSize = Math.round(base.magSize * 1.4);

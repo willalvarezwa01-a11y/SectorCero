@@ -22,6 +22,8 @@ export interface NetPlayer {
   z: number;
   yaw: number;
   crouching?: boolean;
+  covering?: boolean;
+  vehicleId?: string | null;
   hp: number;
   maxHp: number;
   armor: number;
@@ -69,10 +71,24 @@ export type ServerEvent =
       z: number;
       yaw: number;
       crouching?: boolean;
+      covering?: boolean;
+      vehicleId?: string | null;
       hp: number;
       armor: number;
       alive: boolean;
       weaponId: string;
+    }
+  | {
+      type: 'vehicle_sync';
+      vehicleId: string;
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      altitude: number;
+      driverId: string | null;
+      hp: number;
+      destroyed: boolean;
     }
   | {
       type: 'remote_shot';

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { computeEffectiveRpgTotals, RPG_CLASSES } from '../data/rpg';
-import { computeWeaponStats, WEAPONS } from '../data/weapons';
+import { computeWeaponStats, getShortWeaponName, WEAPONS } from '../data/weapons';
 import { audioSynth } from '../engine/audioSynth';
 import {
   animateEnemyDeath,
@@ -13,11 +13,12 @@ import {
 import { buildEnemy3D, BuiltEnemy } from '../engine/enemyBuilder';
 import { ArenaCollider, buildSurvivalArenaScene } from '../engine/levelBuilder';
 import { createProceduralTextures } from '../engine/proceduralTextures';
+import { ArenaVehicle, spawnArenaVehicles } from '../engine/vehicleBuilder';
+import { createWeatherAndDayNightSystem } from '../engine/weatherSystem';
 import { applyStudioEnvironment, createStudioRenderer, detectSoftwareWebGL } from '../engine/webglSetup';
 import { buildWeapon3D, BuiltWeapon } from '../engine/weaponBuilder';
-import { ArenaMode, EnemyRole, PlayerProgress, WeaponId } from '../types/game';
+import { ArenaMode, EnemyRole, GearTier, PlayerProgress, WeaponId } from '../types/game';
 import { MultiplayerClient, NetEnemy, NetPlayer, ServerEvent } from '../utils/multiplayerClient';
-import { getShortWeaponName } from './MissionHUD';
 import {
   RadarBlip,
   SurvivalControlsHandle,
@@ -84,6 +85,7 @@ interface RemotePlayerEntity {
   data: NetPlayer;
   built: BuiltEnemy;
   targetPos: THREE.Vector3;
+  vel: THREE.Vector3;
   targetYaw: number;
   walkPhase: number;
   hitFlash: number;
@@ -93,7 +95,7 @@ interface RemotePlayerEntity {
 
 interface SupplyPickup {
   id: string;
-  kind: 'medkit' | 'armor' | 'ammo';
+  kind: 'medkit' | 'armor' | 'ammo' | 'vest' | 'helmet' | 'pack' | 'grenade';
   x: number;
   z: number;
   active: boolean;
@@ -139,14 +141,14 @@ interface ExplosionVfx {
 }
 
 const ARENA_SPAWN_RING: [number, number][] = [
-  [-42, -88],
-  [64, -84],
-  [-88, -10],
-  [88, 10],
-  [-62, 74],
-  [66, 76],
-  [0, -90],
-  [0, 88],
+  [-80, -175],
+  [120, -168],
+  [-175, -20],
+  [175, 20],
+  [-125, 155],
+  [130, 158],
+  [0, -182],
+  [0, 178],
 ];
 
 const PVP_BOT_NAMES = [
@@ -161,22 +163,63 @@ const PVP_BOT_NAMES = [
 ];
 
 const SUPPLY_SPOTS: { kind: SupplyPickup['kind']; x: number; z: number }[] = [
-  { kind: 'medkit', x: -16, z: -10 },
-  { kind: 'armor', x: 16, z: -10 },
+  // Central Citadel & Crossroads
   { kind: 'ammo', x: 0, z: 0 },
-  { kind: 'medkit', x: 26, z: 24 },
-  { kind: 'armor', x: -26, z: 24 },
-  { kind: 'ammo', x: 0, z: -42 },
-  { kind: 'medkit', x: 54, z: -10 },
-  { kind: 'armor', x: -54, z: 0 },
-  { kind: 'ammo', x: 46, z: -56 },
-  { kind: 'medkit', x: -52, z: -56 },
-  { kind: 'armor', x: 46, z: 54 },
-  { kind: 'ammo', x: -16, z: 58 },
-  { kind: 'medkit', x: 76, z: 18 },
-  { kind: 'armor', x: -78, z: -18 },
-  { kind: 'ammo', x: -22, z: 0 },
-  { kind: 'medkit', x: 0, z: -68 },
+  { kind: 'medkit', x: -18, z: -12 },
+  { kind: 'armor', x: 18, z: -12 },
+  { kind: 'ammo', x: -24, z: 16 },
+  { kind: 'grenade', x: 24, z: 16 },
+  // Inside & around NW Enterable Command Bunker (-74, -64)
+  { kind: 'ammo', x: -74, z: -64 },
+  { kind: 'vest', x: -77, z: -62 },
+  { kind: 'helmet', x: -71, z: -67 },
+  // Inside & around NE Enterable Warehouse (76, -68)
+  { kind: 'ammo', x: 76, z: -68 },
+  { kind: 'pack', x: 79, z: -65 },
+  { kind: 'medkit', x: 72, z: -72 },
+  // Inside & around SW Hangar (-86, 62)
+  { kind: 'ammo', x: -86, z: 62 },
+  { kind: 'vest', x: -83, z: 65 },
+  { kind: 'grenade', x: -89, z: 59 },
+  // Inside & around SE Barracks (84, 68)
+  { kind: 'ammo', x: 84, z: 68 },
+  { kind: 'helmet', x: 87, z: 65 },
+  { kind: 'armor', x: 81, z: 71 },
+  // North & South Enterable Compounds
+  { kind: 'ammo', x: 0, z: -124 },
+  { kind: 'pack', x: 3, z: -127 },
+  { kind: 'medkit', x: -4, z: -121 },
+  { kind: 'ammo', x: 0, z: 122 },
+  { kind: 'vest', x: -3, z: 125 },
+  { kind: 'helmet', x: 4, z: 119 },
+  // Bridges & Riverbank Crossings
+  { kind: 'ammo', x: -120, z: 0 },
+  { kind: 'medkit', x: -58, z: 0 },
+  { kind: 'armor', x: 58, z: 0 },
+  { kind: 'ammo', x: 120, z: 0 },
+  // Helipads & Outer Ring Highway
+  { kind: 'ammo', x: 116, z: -32 },
+  { kind: 'pack', x: 110, z: -24 },
+  { kind: 'ammo', x: -116, z: 32 },
+  { kind: 'helmet', x: -110, z: 38 },
+  { kind: 'medkit', x: -145, z: -110 },
+  { kind: 'ammo', x: -140, z: -102 },
+  { kind: 'vest', x: 148, z: -112 },
+  { kind: 'ammo', x: 142, z: -105 },
+  { kind: 'armor', x: -146, z: 114 },
+  { kind: 'ammo', x: -138, z: 108 },
+  { kind: 'pack', x: 144, z: 116 },
+  { kind: 'ammo', x: 138, z: 110 },
+  // Far Perimeter Trenches & Snipers Nests
+  { kind: 'ammo', x: -56, z: -165 },
+  { kind: 'grenade', x: 56, z: -165 },
+  { kind: 'medkit', x: -175, z: -48 },
+  { kind: 'ammo', x: -175, z: 48 },
+  { kind: 'armor', x: 175, z: -48 },
+  { kind: 'ammo', x: 175, z: 48 },
+  { kind: 'ammo', x: -58, z: 165 },
+  { kind: 'vest', x: 58, z: 165 },
+  { kind: 'medkit', x: 0, z: -76 },
 ];
 
 function resolveCylinderColliders(
@@ -256,11 +299,20 @@ export function SurvivalArena3D({
     maxArmor: rpgTotals.maxArmor,
     ammo: 30,
     maxAmmo: 30,
+    reserveAmmo: 90,
+    maxReserveAmmo: 120,
+    helmetLevel: 0,
+    helmetHp: 0,
+    maxHelmetHp: 0,
+    vestLevel: 0,
+    packLevel: 0,
     isReloading: false,
     reloadProgress: 0,
     isAds: false,
     isSprinting: false,
     isCrouching: false,
+    isCovering: false,
+    nearCover: false,
     activeSlot: 'primary',
     weaponName: getShortWeaponName(progress.primaryWeapon),
     optic: progress.weaponConfigs[progress.primaryWeapon].optic,
@@ -278,7 +330,7 @@ export function SurvivalArena3D({
     connected: false,
     connectedPlayers: [],
     projectedEntities: [],
-    zoneRadius: 102,
+    zoneRadius: 210,
     zonePhase: 1,
     outsideZone: false,
     winnerName: null,
@@ -294,7 +346,24 @@ export function SurvivalArena3D({
     crosshairSpread: 9,
     damageAngleDeg: null,
     medalBanner: null,
+    weather: 'clear',
+    timeOfDayHours: 10.5,
+    timeLabel: 'Día',
+    lightningFlash: 0,
+    nearVehicleName: null,
+    inVehicle: null,
+    musicEnabled: !muted && audioSynth.isMusicEnabled(),
   });
+
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  useEffect(() => {
+    if (muted) {
+      audioSynth.stopMusic();
+    } else if (audioSynth.isMusicEnabled()) {
+      audioSynth.startMusic('combat');
+    }
+  }, [muted]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -314,16 +383,29 @@ export function SurvivalArena3D({
       72,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.08,
-      680
+      1050
     );
     scene.add(camera);
+    const headlamp = new THREE.PointLight(0xe0f2fe, 0, 34, 1.4);
+    camera.add(headlamp);
 
     const textures = createProceduralTextures();
     const arena = buildSurvivalArenaScene(scene, textures, !isSoftwareGl && !isCoarse);
+    const weatherCtrl = createWeatherAndDayNightSystem(scene, {
+      hemi: arena.lights.hemi,
+      sun: arena.lights.sun,
+      fill: arena.lights.fill,
+      headlamp,
+    });
+    const vehicleFleet = spawnArenaVehicles(scene, !isSoftwareGl && !isCoarse);
     const debrisSystem = new DebrisSystem();
 
+    if (!mutedRef.current && audioSynth.isMusicEnabled()) {
+      audioSynth.startMusic('combat');
+    }
+
     // Battle Royale Shrinking Storm Barrier Visual
-    const zoneWallGeo = new THREE.CylinderGeometry(1, 1, 22, 48, 1, true);
+    const zoneWallGeo = new THREE.CylinderGeometry(1, 1, 28, 48, 1, true);
     const zoneWallMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
@@ -332,7 +414,7 @@ export function SurvivalArena3D({
       depthWrite: false,
     });
     const zoneWallMesh = new THREE.Mesh(zoneWallGeo, zoneWallMat);
-    zoneWallMesh.position.y = 11;
+    zoneWallMesh.position.y = 14;
     zoneWallMesh.visible = arenaMode === 'battle_royale';
     scene.add(zoneWallMesh);
 
@@ -349,7 +431,7 @@ export function SurvivalArena3D({
     zoneRingMesh.visible = arenaMode === 'battle_royale';
     scene.add(zoneRingMesh);
 
-    // Weapon slots state
+    // Weapon slots state + limited reserve ammo per slot
     const weaponSlots: Record<'primary' | 'secondary' | 'rpg', WeaponId> = {
       primary: progress.primaryWeapon,
       secondary: progress.secondaryWeapon,
@@ -367,6 +449,28 @@ export function SurvivalArena3D({
       primary: slotStats.primary.magSize,
       secondary: slotStats.secondary.magSize,
       rpg: slotStats.rpg.magSize,
+    };
+
+    let helmetLevel: GearTier = 0;
+    let helmetHp = 0;
+    let vestLevel: GearTier = 0;
+    let packLevel: GearTier = 0;
+
+    const getMaxHelmetHp = (lvl: GearTier): number =>
+      lvl === 1 ? 55 : lvl === 2 ? 95 : lvl === 3 ? 145 : 0;
+    const getEffectiveMaxArmor = (): number => rpgTotals.maxArmor + vestLevel * 35;
+    const getMaxGrenades = (): number => 4 + packLevel;
+    const getMaxReserve = (slot: 'primary' | 'secondary' | 'rpg'): number => {
+      const mult = 1 + packLevel * 0.3;
+      if (slot === 'rpg') return Math.round(4 * mult);
+      const base = Math.max(24, slotStats[slot].magSize * 4);
+      return Math.round(base * mult);
+    };
+
+    const slotReserve: Record<'primary' | 'secondary' | 'rpg', number> = {
+      primary: Math.max(20, Math.round(slotStats.primary.magSize * 2.5)),
+      secondary: Math.max(16, Math.round(slotStats.secondary.magSize * 2.5)),
+      rpg: 2,
     };
 
     let activeSlot: 'primary' | 'secondary' | 'rpg' = 'primary';
@@ -395,43 +499,62 @@ export function SurvivalArena3D({
     };
     attachWeaponModel('primary');
 
-    // Supply Pickups for PvP & Battle Royale
+    // Supply & Tactical Gear Scavenge Pickups scattered across the 440x440m valley
     const supplyPickups: SupplyPickup[] = [];
-    const pickupGeo = new THREE.BoxGeometry(0.55, 0.45, 0.55);
+    const pickupGeo = new THREE.BoxGeometry(0.64, 0.5, 0.64);
     const pickupMats: Record<SupplyPickup['kind'], THREE.MeshStandardMaterial> = {
       medkit: new THREE.MeshStandardMaterial({
         color: 0x22c55e,
         emissive: 0x16a34a,
-        emissiveIntensity: 0.55,
+        emissiveIntensity: 0.62,
       }),
       armor: new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
         emissive: 0x0284c7,
-        emissiveIntensity: 0.55,
+        emissiveIntensity: 0.62,
       }),
       ammo: new THREE.MeshStandardMaterial({
         color: 0xf59e0b,
         emissive: 0xd97706,
-        emissiveIntensity: 0.55,
+        emissiveIntensity: 0.68,
+      }),
+      vest: new THREE.MeshStandardMaterial({
+        color: 0x10b981,
+        emissive: 0x059669,
+        emissiveIntensity: 0.65,
+      }),
+      helmet: new THREE.MeshStandardMaterial({
+        color: 0x6366f1,
+        emissive: 0x4f46e5,
+        emissiveIntensity: 0.68,
+      }),
+      pack: new THREE.MeshStandardMaterial({
+        color: 0xa855f7,
+        emissive: 0x9333ea,
+        emissiveIntensity: 0.68,
+      }),
+      grenade: new THREE.MeshStandardMaterial({
+        color: 0xf97316,
+        emissive: 0xea580c,
+        emissiveIntensity: 0.65,
       }),
     };
 
-    if (arenaMode === 'pvp' || arenaMode === 'battle_royale') {
-      SUPPLY_SPOTS.forEach((spot, i) => {
-        const mesh = new THREE.Mesh(pickupGeo, pickupMats[spot.kind]);
-        mesh.position.set(spot.x, 0.45, spot.z);
-        scene.add(mesh);
-        supplyPickups.push({
-          id: `sup_${i}`,
-          kind: spot.kind,
-          x: spot.x,
-          z: spot.z,
-          active: true,
-          respawnTimer: 0,
-          mesh,
-        });
+    SUPPLY_SPOTS.forEach((spot, i) => {
+      const mesh = new THREE.Mesh(pickupGeo, pickupMats[spot.kind]);
+      const baseH = arena.getFloorHeightAt(spot.x, spot.z);
+      mesh.position.set(spot.x, baseH + 0.45, spot.z);
+      scene.add(mesh);
+      supplyPickups.push({
+        id: `sup_${i}`,
+        kind: spot.kind,
+        x: spot.x,
+        z: spot.z,
+        active: true,
+        respawnTimer: 0,
+        mesh,
       });
-    }
+    });
 
     // Player movement & combat state
     const initialSpawn =
@@ -461,6 +584,13 @@ export function SurvivalArena3D({
     let isAds = false;
     let isSprinting = false;
     let isCrouching = false;
+    let isCovering = false;
+    let nearCover = false;
+    let activeVehicleId: string | null = null;
+    let nearVehicleName: string | null = null;
+    let heliAltInput: -1 | 0 | 1 = 0;
+    let vehEngineSoundAcc = 0;
+    let emptyClickCooldown = 0;
     let isFiring = false;
     let isReloading = false;
     let reloadElapsed = 0;
@@ -495,9 +625,9 @@ export function SurvivalArena3D({
     let round = 1;
     let waveStatus: 'combat' | 'intermission' | 'gameover' = 'combat';
     let offlineIntermissionTimer = 0;
-    let zoneRadius = 102;
+    let zoneRadius = 210;
     let zonePhase = 1;
-    let offlineZoneShrinkTimer = 20;
+    let offlineZoneShrinkTimer = 22;
     let offlineStormTick = 0;
     let winnerName: string | null = null;
     const killFeed: string[] = [];
@@ -668,7 +798,7 @@ export function SurvivalArena3D({
           isTitan ? `TITÁN RONDA ${waveRound}` : `JUGGERNAUT RONDA ${waveRound}`,
           isTitan ? 'boss_titan' : 'boss_juggernaut',
           0,
-          -56,
+          -118,
           bossHp,
           bossHp,
           false,
@@ -750,6 +880,7 @@ export function SurvivalArena3D({
         data: p,
         built,
         targetPos: new THREE.Vector3(p.x, 0, p.z),
+        vel: new THREE.Vector3(0, 0, 0),
         targetYaw: p.yaw,
         walkPhase: 0,
         hitFlash: 0,
@@ -929,17 +1060,24 @@ export function SurvivalArena3D({
             existingRoster.z = evt.z;
             existingRoster.yaw = evt.yaw;
             existingRoster.crouching = evt.crouching;
+            existingRoster.covering = evt.covering;
+            existingRoster.vehicleId = evt.vehicleId;
             existingRoster.hp = evt.hp;
             existingRoster.armor = evt.armor;
             existingRoster.alive = evt.alive;
             existingRoster.weaponId = evt.weaponId;
           }
-            const rp = remotePlayers.get(evt.playerId);
+          const rp = remotePlayers.get(evt.playerId);
           if (rp) {
             const wasAlive = rp.data.alive;
-            rp.targetPos.set(evt.x, 0, evt.z);
+            const prevX = rp.targetPos.x;
+            const prevZ = rp.targetPos.z;
+            rp.targetPos.set(evt.x, evt.vehicleId ? Math.max(0, evt.y - 1.68) : 0, evt.z);
+            rp.vel.set((evt.x - prevX) * 10, 0, (evt.z - prevZ) * 10).clampLength(0, 32);
             rp.targetYaw = evt.yaw;
             rp.data.crouching = evt.crouching;
+            rp.data.covering = evt.covering;
+            rp.data.vehicleId = evt.vehicleId;
             rp.data.hp = evt.hp;
             rp.data.armor = evt.armor;
             rp.data.alive = evt.alive;
@@ -951,6 +1089,17 @@ export function SurvivalArena3D({
               resetEnemyRigPose(rp.built);
               rp.built.root.visible = true;
             }
+          }
+        } else if (evt.type === 'vehicle_sync') {
+          const veh = vehicleFleet.vehicles.find((v) => v.id === evt.vehicleId);
+          if (veh && veh.id !== activeVehicleId) {
+            veh.position.set(evt.x, evt.y, evt.z);
+            veh.yaw = evt.yaw;
+            veh.altitude = evt.altitude;
+            veh.driverId = evt.driverId;
+            veh.hp = evt.hp;
+            veh.destroyed = evt.destroyed;
+            veh.root.visible = !evt.destroyed;
           }
         } else if (evt.type === 'ar_damage_event') {
           syncRemotePlayers(evt.players);
@@ -1195,6 +1344,123 @@ export function SurvivalArena3D({
       }
     };
 
+    const getActiveVehicle = (): ArenaVehicle | null =>
+      activeVehicleId
+        ? vehicleFleet.vehicles.find((v) => v.id === activeVehicleId && !v.destroyed) || null
+        : null;
+
+    const exitActiveVehicle = () => {
+      const veh = getActiveVehicle();
+      activeVehicleId = null;
+      heliAltInput = 0;
+      if (builtWeapon) builtWeapon.root.visible = true;
+      if (veh) {
+        veh.driverId = null;
+        veh.speed = 0;
+        const sideX = veh.position.x + Math.cos(veh.yaw) * (veh.radius + 1.1);
+        const sideZ = veh.position.z - Math.sin(veh.yaw) * (veh.radius + 1.1);
+        const safe = resolveCylinderColliders(sideX, sideZ, 0.55, arena.colliders, arena.bounds, 0);
+        playerPos.x = safe.x;
+        playerPos.z = safe.z;
+        floorY = arena.getFloorHeightAt(safe.x, safe.z);
+        jumpHeightOffset = Math.max(0, veh.altitude);
+        velocityY = 0;
+        if (mpClient) {
+          mpClient.send({
+            type: 'vehicle_sync',
+            vehicleId: veh.id,
+            x: Math.round(veh.position.x * 100) / 100,
+            y: Math.round(veh.position.y * 100) / 100,
+            z: Math.round(veh.position.z * 100) / 100,
+            yaw: Math.round(veh.yaw * 100) / 100,
+            altitude: Math.round(veh.altitude * 100) / 100,
+            driverId: null,
+            hp: Math.round(veh.hp),
+            destroyed: veh.destroyed,
+          });
+        }
+      }
+    };
+
+    const applyPlayerDamage = (rawDamage: number, attackerPos?: THREE.Vector3, isHeadshot = false) => {
+      if (hp <= 0 || waveStatus === 'gameover') return;
+      const veh = getActiveVehicle();
+      if (veh) {
+        veh.hp = Math.max(0, veh.hp - Math.round(rawDamage * 0.85));
+        if (veh.hp <= 0 && !veh.destroyed) {
+          veh.destroyed = true;
+          veh.respawnTimer = 28;
+          veh.root.visible = false;
+          exitActiveVehicle();
+          spawnExplosion(veh.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 8.2, 85);
+          alertMessage = '¡VEHÍCULO DESTRUIDO! EYECTADO';
+          alertTimer = 2.4;
+        }
+        rawDamage = Math.max(1, Math.round(rawDamage * 0.16));
+      }
+
+      const titanShield = progress.rpgClass === 'titan' && skillActiveLeft > 0 ? 0.5 : 1;
+      const coverMult = isCovering && !isFiring && !isAds ? 0.55 : isCovering ? 0.72 : 1;
+      let dmg = Math.max(1, Math.round(rawDamage * titanShield * coverMult));
+
+      if (isHeadshot && helmetHp > 0) {
+        const helmetAbsorb = Math.min(helmetHp, Math.round(dmg * 0.58));
+        helmetHp = Math.max(0, helmetHp - helmetAbsorb);
+        dmg = Math.max(1, dmg - helmetAbsorb);
+        if (helmetHp <= 0) {
+          helmetLevel = 0;
+          alertMessage = '¡CASCO DESTRUIDO!';
+          alertTimer = 1.6;
+        }
+      }
+
+      if (armor > 0) {
+        const abs = Math.min(armor, Math.round(dmg * 0.75));
+        armor = Math.max(0, armor - abs);
+        hp = Math.max(0, hp - Math.max(1, dmg - abs));
+      } else {
+        hp = Math.max(0, hp - dmg);
+      }
+      damageFlash = 0.88;
+      if (attackerPos) {
+        const angToAtt = Math.atan2(attackerPos.x - playerPos.x, attackerPos.z - playerPos.z);
+        damageAngleDeg = THREE.MathUtils.radToDeg(yaw - angToAtt + Math.PI);
+      }
+      audioSynth.playPlayerHit();
+      if (hp <= 0) {
+        if (activeVehicleId) exitActiveVehicle();
+        streakKills = 0;
+        isCovering = false;
+        if (arenaMode === 'pvp') {
+          offlineRespawnTimer = 3.0;
+        } else {
+          waveStatus = 'gameover';
+        }
+      }
+    };
+
+    const damageVehicle = (vehId: string, dmg: number, hitPt?: THREE.Vector3) => {
+      const veh = vehicleFleet.vehicles.find((v) => v.id === vehId);
+      if (!veh || veh.destroyed) return;
+      veh.hp = Math.max(0, veh.hp - dmg);
+      if (hitPt) debrisSystem.spawn(scene, hitPt, 'metal', 4);
+      hitMarkerTimer = 0.14;
+      hitMarkerType = 'normal';
+      if (veh.hp <= 0) {
+        veh.destroyed = true;
+        veh.respawnTimer = 28;
+        veh.root.visible = false;
+        if (veh.id === activeVehicleId) {
+          exitActiveVehicle();
+        }
+        veh.driverId = null;
+        spawnExplosion(veh.position.clone().add(new THREE.Vector3(0, 1.2 + veh.altitude, 0)), 8.5, 160);
+        score += 180;
+        matchCredits += 90;
+        showMedal('BLINDADO DESTRUIDO');
+      }
+    };
+
     const spawnExplosion = (center: THREE.Vector3, radius: number, damage: number) => {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xff7a18,
@@ -1204,10 +1470,11 @@ export function SurvivalArena3D({
       const mesh = new THREE.Mesh(blastGeo, mat);
       mesh.position.copy(center);
       mesh.scale.setScalar(0.5);
-      const light = new THREE.PointLight(0xff7722, 16, 18);
+      const light = new THREE.PointLight(0xff7722, 16, 20);
       light.position.copy(center);
       scene.add(mesh, light);
       explosions.push({ mesh, light, age: 0 });
+      debrisSystem.spawn(scene, center, 'metal', 8);
       audioSynth.playExplosion();
 
       for (const bot of bots.values()) {
@@ -1220,7 +1487,7 @@ export function SurvivalArena3D({
         }
       }
 
-      // Splash damage to nearby destructible props & chain-react nearby barrels!
+      // Splash damage to nearby destructible props, barrels & vehicles
       for (const [pid, prop] of arena.destructibles.entries()) {
         if (prop.destroyed) continue;
         const d = prop.center.distanceTo(center);
@@ -1232,6 +1499,13 @@ export function SurvivalArena3D({
         if (b.exploded) continue;
         if (b.position.distanceTo(center) <= radius * 0.85) {
           detonateArenaBarrel(bid);
+        }
+      }
+      for (const veh of vehicleFleet.vehicles) {
+        if (veh.destroyed || veh.id === activeVehicleId) continue;
+        const d = veh.position.distanceTo(center);
+        if (d <= radius + veh.radius) {
+          damageVehicle(veh.id, Math.round(damage * Math.max(0.35, 1 - d / (radius + veh.radius))));
         }
       }
 
@@ -1288,13 +1562,113 @@ export function SurvivalArena3D({
     };
 
     const raycaster = new THREE.Raycaster();
+    const startReload = () => {
+      if (isReloading || activeVehicleId) return;
+      const stats = slotStats[activeSlot];
+      if (slotAmmo[activeSlot] >= stats.magSize) return;
+      if (slotReserve[activeSlot] <= 0) {
+        if (emptyClickCooldown <= 0) {
+          emptyClickCooldown = 0.45;
+          audioSynth.playEmptyClick();
+          alertMessage = '¡SIN BALAS EN RESERVA! Busca cajas de munición';
+          alertTimer = 2.0;
+        }
+        return;
+      }
+      isReloading = true;
+      reloadElapsed = 0;
+      audioSynth.playReloadStart();
+    };
+
+    const fireVehicleWeapon = (veh: ArenaVehicle) => {
+      if (waveStatus === 'gameover' || hp <= 0) return;
+      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      if (veh.kind === 'tank') {
+        fireCooldown = 1.35;
+        audioSynth.playTankCannon();
+        const muzzle = veh.position.clone().add(new THREE.Vector3(-Math.sin(yaw) * 4.5, 2.25, -Math.cos(yaw) * 4.5));
+        const rocket = new THREE.Mesh(rocketGeo, rocketMat);
+        rocket.position.copy(muzzle);
+        rocket.scale.set(1.5, 1.5, 1.6);
+        rocket.lookAt(muzzle.clone().add(dir));
+        scene.add(rocket);
+        rockets.push({
+          mesh: rocket,
+          velocity: dir.multiplyScalar(78),
+          damage: 220,
+          blastRadius: 8.2,
+          life: 3.5,
+        });
+        recoilPitch = 0.055;
+      } else if (veh.kind === 'heli') {
+        fireCooldown = 0.24;
+        audioSynth.playGunshot('rpg7', false);
+        const muzzle = veh.position.clone().add(new THREE.Vector3(0, veh.altitude + 0.9, 0)).addScaledVector(dir, 3.2);
+        const rocket = new THREE.Mesh(rocketGeo, rocketMat);
+        rocket.position.copy(muzzle);
+        rocket.lookAt(muzzle.clone().add(dir));
+        scene.add(rocket);
+        rockets.push({
+          mesh: rocket,
+          velocity: dir.multiplyScalar(92),
+          damage: 96,
+          blastRadius: 4.8,
+          life: 3.0,
+        });
+      } else {
+        // Jeep .50cal Roof HMG
+        fireCooldown = 0.11;
+        audioSynth.playGunshot('m249_saw', false);
+        const muzzle = veh.position.clone().add(new THREE.Vector3(0, 2.55, 0)).addScaledVector(dir, 1.8);
+        const targets = [...shootableTargetMeshes, ...arena.shootableWorldMeshes, ...vehicleFleet.shootableMeshes];
+        raycaster.set(camera.position, dir);
+        const hits = raycaster.intersectObjects(targets, false);
+        if (hits.length > 0) {
+          const hit = hits[0];
+          spawnTracer(muzzle, hit.point);
+          const hitRemoteId = hit.object.userData?.remotePlayerId as string | undefined;
+          const hitEnemyId = hit.object.userData?.enemyId as string | undefined;
+          const hitBarrelId = hit.object.userData?.barrelId as string | undefined;
+          const hitPropId = hit.object.userData?.propId as string | undefined;
+          const hitVehicleId = hit.object.userData?.vehicleId as string | undefined;
+          if (hitBarrelId) detonateArenaBarrel(hitBarrelId);
+          else if (hitPropId) damageDestructible(hitPropId, 42, hit.point, true);
+          else if (hitVehicleId && hitVehicleId !== veh.id) damageVehicle(hitVehicleId, 38, hit.point);
+          else if (hitRemoteId && isPvpLike && mpClient) {
+            mpClient.send({ type: 'pvp_hit', targetId: hitRemoteId, damage: 38, isHeadshot: false, armorPen: 1.25 });
+            hitMarkerTimer = 0.15;
+            hitMarkerType = 'normal';
+            audioSynth.playHitConfirm(false, false);
+          } else if (hitEnemyId) {
+            const bot = bots.get(hitEnemyId);
+            if (bot && bot.alive) applyBotDamage(bot, 42, false);
+          }
+        } else {
+          spawnTracer(muzzle, camera.position.clone().addScaledVector(dir, 85));
+        }
+      }
+    };
+
     const fireOnce = () => {
+      const veh = getActiveVehicle();
+      if (veh) {
+        fireVehicleWeapon(veh);
+        return;
+      }
       if (isReloading || waveStatus === 'gameover' || hp <= 0) return;
       const stats = slotStats[activeSlot];
       if (slotAmmo[activeSlot] <= 0) {
-        isReloading = true;
-        reloadElapsed = 0;
-        audioSynth.playReloadStart();
+        if (slotReserve[activeSlot] > 0) {
+          startReload();
+        } else {
+          isFiring = false;
+          if (emptyClickCooldown <= 0) {
+            emptyClickCooldown = 0.45;
+            audioSynth.playEmptyClick();
+            alertMessage = '¡SIN MUNICIÓN! Busca cajas en edificios o compra en tienda';
+            alertTimer = 2.2;
+          }
+        }
         return;
       }
 
@@ -1304,9 +1678,9 @@ export function SurvivalArena3D({
       weaponKickZ = 0.055;
       boltKick = 1;
       crosshairSpread = Math.min(24, crosshairSpread + 2.8);
-      // Capped vertical recoil so full-auto spray never climbs into the sky
-      recoilPitch = Math.min(0.085, recoilPitch + stats.recoilKick * 0.008);
-      recoilYaw += (Math.random() - 0.5) * stats.recoilKick * 0.006;
+      const coverRecoilMult = isCovering ? 0.72 : 1;
+      recoilPitch = Math.min(0.085, recoilPitch + stats.recoilKick * 0.008 * coverRecoilMult);
+      recoilYaw += (Math.random() - 0.5) * stats.recoilKick * 0.006 * coverRecoilMult;
 
       const wId = weaponSlots[activeSlot];
       audioSynth.playGunshot(wId, stats.suppressed);
@@ -1329,27 +1703,24 @@ export function SurvivalArena3D({
         scene.add(rocket);
         rockets.push({
           mesh: rocket,
-          velocity: dir.multiplyScalar(38),
+          velocity: dir.multiplyScalar(42),
           damage: Math.round(stats.damage * rpgTotals.explosiveMult),
           blastRadius: stats.blastRadius || 6.8,
-          life: 3.2,
+          life: 3.4,
         });
-        if (slotAmmo[activeSlot] === 0) {
-          isReloading = true;
-          reloadElapsed = 0;
-          audioSynth.playReloadStart();
+        if (slotAmmo[activeSlot] === 0 && slotReserve[activeSlot] > 0) {
+          startReload();
         }
         return;
       }
 
-      const crouchSpreadMult = isCrouching ? 0.72 : 1;
+      const crouchSpreadMult = isCrouching || isCovering ? 0.68 : 1;
       const spreadRad = THREE.MathUtils.degToRad(
         (isAds ? stats.adsSpreadDeg : stats.spreadDeg) * crouchSpreadMult
       );
-      const targets = [...shootableTargetMeshes, ...arena.shootableWorldMeshes];
+      const targets = [...shootableTargetMeshes, ...arena.shootableWorldMeshes, ...vehicleFleet.shootableMeshes];
 
       for (let p = 0; p < stats.pellets; p++) {
-        // First pellet / single shot stays tightly centered on reticle when ADS
         const jitterScale = p === 0 && isAds ? 0.3 : 1;
         const sx = (Math.random() - 0.5) * spreadRad * jitterScale;
         const sy = (Math.random() - 0.5) * spreadRad * jitterScale;
@@ -1374,12 +1745,15 @@ export function SurvivalArena3D({
           const hitEnemyId = hit.object.userData?.enemyId as string | undefined;
           const hitBarrelId = hit.object.userData?.barrelId as string | undefined;
           const hitPropId = hit.object.userData?.propId as string | undefined;
+          const hitVehicleId = hit.object.userData?.vehicleId as string | undefined;
           const isHead = hit.object.userData?.hitbox === 'head';
 
           if (hitBarrelId) {
             detonateArenaBarrel(hitBarrelId);
           } else if (hitPropId) {
             damageDestructible(hitPropId, Math.round(stats.damage * dmgMult), hit.point, true);
+          } else if (hitVehicleId && hitVehicleId !== activeVehicleId) {
+            damageVehicle(hitVehicleId, Math.round(stats.damage * dmgMult * 0.9), hit.point);
           } else if (hitRemoteId && isPvpLike && mpClient) {
             const rp = remotePlayers.get(hitRemoteId);
             if (rp && rp.data.alive) {
@@ -1404,14 +1778,12 @@ export function SurvivalArena3D({
             }
           }
         } else if (p === 0) {
-          spawnTracer(muzzleWorld, camera.position.clone().add(rayDir.multiplyScalar(70)));
+          spawnTracer(muzzleWorld, camera.position.clone().add(rayDir.multiplyScalar(85)));
         }
       }
 
-      if (slotAmmo[activeSlot] === 0) {
-        isReloading = true;
-        reloadElapsed = 0;
-        audioSynth.playReloadStart();
+      if (slotAmmo[activeSlot] === 0 && slotReserve[activeSlot] > 0) {
+        startReload();
       }
       if (stats.fireMode === 'semi') isFiring = false;
     };
@@ -1445,6 +1817,56 @@ export function SurvivalArena3D({
         slideDirX = -Math.sin(yaw);
         slideDirZ = -Math.cos(yaw);
       }
+    };
+
+    const toggleCover = () => {
+      if (hp <= 0 || waveStatus === 'gameover' || activeVehicleId) return;
+      if (isCovering) {
+        isCovering = false;
+      } else if (nearCover) {
+        isCovering = true;
+        isCrouching = false;
+        audioSynth.playCoverSnap();
+      } else {
+        alertMessage = 'Acércate a un parapeto o muro bajo para cubrirte';
+        alertTimer = 1.6;
+      }
+    };
+
+    const toggleVehicle = () => {
+      if (hp <= 0 || waveStatus === 'gameover') return;
+      if (activeVehicleId) {
+        exitActiveVehicle();
+        audioSynth.playCoverSnap();
+        return;
+      }
+      let closest: ArenaVehicle | null = null;
+      let bestDist = 5.6;
+      for (const v of vehicleFleet.vehicles) {
+        if (v.destroyed || (v.driverId && v.driverId !== myPlayerId)) continue;
+        const d = Math.hypot(v.position.x - playerPos.x, v.position.z - playerPos.z);
+        if (d < bestDist) {
+          bestDist = d;
+          closest = v;
+        }
+      }
+      if (!closest) return;
+      activeVehicleId = closest.id;
+      closest.driverId = myPlayerId;
+      isCovering = false;
+      isCrouching = false;
+      isAds = false;
+      isReloading = false;
+      if (builtWeapon) builtWeapon.root.visible = false;
+      yaw = closest.yaw;
+      audioSynth.playGearEquip();
+      alertMessage =
+        closest.kind === 'tank'
+          ? `${closest.name}: Cañón 120mm listo`
+          : closest.kind === 'heli'
+          ? `${closest.name}: Usa SUBIR/BAJAR o Espacio/C`
+          : `${closest.name}: Ametralladora .50 cal lista`;
+      alertTimer = 2.6;
     };
 
     const throwFragGrenade = () => {
@@ -1487,14 +1909,16 @@ export function SurvivalArena3D({
 
     const onKeyDown = (e: KeyboardEvent) => {
       keys.add(e.code);
-      if (e.code === 'KeyR' && !isReloading && slotAmmo[activeSlot] < slotStats[activeSlot].magSize) {
-        isReloading = true;
-        reloadElapsed = 0;
-        audioSynth.playReloadStart();
+      if (e.code === 'KeyR') {
+        startReload();
       } else if (e.code === 'Space') {
-        triggerJump();
+        if (!activeVehicleId) triggerJump();
       } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
-        toggleCrouch();
+        if (!activeVehicleId) toggleCrouch();
+      } else if (e.code === 'KeyF') {
+        toggleCover();
+      } else if (e.code === 'KeyE') {
+        toggleVehicle();
       } else if (e.code === 'KeyG') {
         throwFragGrenade();
       } else if (e.code === 'KeyX') {
@@ -1577,31 +2001,33 @@ export function SurvivalArena3D({
       },
       setSprint: (val) => {
         isSprinting = val;
-        if (val) isCrouching = false;
+        if (val) {
+          isCrouching = false;
+          isCovering = false;
+        }
       },
       triggerJump,
       toggleCrouch,
+      toggleCover,
+      toggleVehicle,
+      setHeliAltitudeInput: (dir) => {
+        heliAltInput = dir;
+      },
       applyLookDelta,
       setFiring: (val) => {
         isFiring = val;
       },
       toggleAds: () => {
-        isAds = !isAds;
+        if (!activeVehicleId) isAds = !isAds;
       },
-      triggerReload: () => {
-        if (!isReloading && slotAmmo[activeSlot] < slotStats[activeSlot].magSize) {
-          isReloading = true;
-          reloadElapsed = 0;
-          audioSynth.playReloadStart();
-        }
-      },
+      triggerReload: startReload,
       triggerInspect: () => {
-        if (!isReloading) inspectTimer = 1.65;
+        if (!isReloading && !activeVehicleId) inspectTimer = 1.65;
       },
       throwGrenade: throwFragGrenade,
       triggerStreak: triggerScorestreak,
       switchSlot: (slot) => {
-        if (slot === activeSlot) return;
+        if (slot === activeSlot || activeVehicleId) return;
         activeSlot = slot;
         isReloading = false;
         isAds = false;
@@ -1619,18 +2045,19 @@ export function SurvivalArena3D({
           alertTimer = 2.4;
           mpClient?.send({ type: 'team_skill', skill: 'heal' });
         } else if (progress.rpgClass === 'titan') {
-          armor = Math.min(rpgTotals.maxArmor, armor + 85);
+          armor = Math.min(getEffectiveMaxArmor(), armor + 85);
           skillActiveLeft = 7.0;
           alertMessage = 'ESCUDO BALÍSTICO ACTIVO (+85 AP)';
           alertTimer = 2.4;
           mpClient?.send({ type: 'team_skill', skill: 'shield' });
         } else if (progress.rpgClass === 'demolicion') {
           slotAmmo.rpg = slotStats.rpg.magSize;
+          slotReserve.rpg = Math.min(getMaxReserve('rpg'), slotReserve.rpg + 2);
           slotAmmo[activeSlot] = slotStats[activeSlot].magSize;
-          grenadeCount = Math.min(4, grenadeCount + 1);
+          grenadeCount = Math.min(getMaxGrenades(), grenadeCount + 1);
           isReloading = false;
           skillActiveLeft = 6.0;
-          alertMessage = 'SOBRECARGA HEAT + GRANADA EXTRA';
+          alertMessage = 'SOBRECARGA HEAT + COHETES Y GRANADA';
           alertTimer = 2.4;
         } else {
           skillActiveLeft = 7.0;
@@ -1649,29 +2076,100 @@ export function SurvivalArena3D({
         }
         if (item === 'armor' && matchCredits >= 90) {
           matchCredits -= 90;
-          armor = Math.min(rpgTotals.maxArmor, armor + 80);
+          armor = Math.min(getEffectiveMaxArmor(), armor + 80);
           mpClient?.send({ type: 'pickup_supply', kind: 'armor' });
-          audioSynth.playReloadEnd();
+          audioSynth.playGearEquip();
           return true;
         }
         if (item === 'ammo' && matchCredits >= 60) {
           matchCredits -= 60;
           slotAmmo.primary = slotStats.primary.magSize;
           slotAmmo.secondary = slotStats.secondary.magSize;
-          slotAmmo.rpg = slotStats.rpg.magSize;
+          slotReserve.primary = getMaxReserve('primary');
+          slotReserve.secondary = getMaxReserve('secondary');
           isReloading = false;
-          audioSynth.playReloadEnd();
+          audioSynth.playAmmoPickup();
+          return true;
+        }
+        if (item === 'rpg_ammo' && matchCredits >= 95) {
+          matchCredits -= 95;
+          slotReserve.rpg = Math.min(getMaxReserve('rpg'), slotReserve.rpg + 3);
+          audioSynth.playAmmoPickup();
           return true;
         }
         if (item === 'grenade' && matchCredits >= 70) {
           matchCredits -= 70;
-          grenadeCount = Math.min(4, grenadeCount + 2);
-          audioSynth.playReloadEnd();
+          grenadeCount = Math.min(getMaxGrenades(), grenadeCount + 2);
+          audioSynth.playAmmoPickup();
+          return true;
+        }
+        if (item === 'vest' && matchCredits >= 130) {
+          const nextTier = Math.min(3, vestLevel + 1) as GearTier;
+          if (vestLevel === 3 && armor >= getEffectiveMaxArmor()) return false;
+          matchCredits -= 130;
+          vestLevel = nextTier;
+          armor = getEffectiveMaxArmor();
+          audioSynth.playGearEquip();
+          alertMessage = `CHALECO NV.${vestLevel} EQUIPADO (+${vestLevel * 35} AP MÁX)`;
+          alertTimer = 2.0;
+          return true;
+        }
+        if (item === 'helmet' && matchCredits >= 110) {
+          const nextTier = Math.min(3, helmetLevel + 1) as GearTier;
+          if (helmetLevel === 3 && helmetHp >= getMaxHelmetHp(3)) return false;
+          matchCredits -= 110;
+          helmetLevel = nextTier;
+          helmetHp = getMaxHelmetHp(helmetLevel);
+          audioSynth.playGearEquip();
+          alertMessage = `CASCO BALÍSTICO NV.${helmetLevel} EQUIPADO`;
+          alertTimer = 2.0;
+          return true;
+        }
+        if (item === 'pack' && matchCredits >= 120 && packLevel < 3) {
+          matchCredits -= 120;
+          packLevel = Math.min(3, packLevel + 1) as GearTier;
+          slotReserve.primary = Math.min(
+            getMaxReserve('primary'),
+            slotReserve.primary + slotStats.primary.magSize
+          );
+          grenadeCount = Math.min(getMaxGrenades(), grenadeCount + 1);
+          audioSynth.playGearEquip();
+          alertMessage = `MOCHILA TÁCTICA NV.${packLevel} (+CAPACIDAD)`;
+          alertTimer = 2.0;
           return true;
         }
         return false;
       },
+      cycleWeather: () => {
+        const w = weatherCtrl.cycleWeather();
+        const labels: Record<string, string> = {
+          clear: 'DESPEJADO',
+          rain: 'TORMENTA ELÉCTRICA',
+          fog: 'NIEBLA DENSA',
+          sandstorm: 'TORMENTA DE ARENA',
+        };
+        alertMessage = `CLIMA: ${labels[w] || w.toUpperCase()}`;
+        alertTimer = 2.0;
+      },
+      cycleTimeOfDay: () => {
+        weatherCtrl.cycleTimePreset();
+        alertMessage = `CICLO SOLAR: ${weatherCtrl.getTimeLabel().toUpperCase()}`;
+        alertTimer = 2.0;
+      },
+      toggleMusic: () => {
+        const next = !audioSynth.isMusicEnabled();
+        audioSynth.setMusicEnabled(next);
+        if (next && !mutedRef.current) {
+          audioSynth.startMusic('combat');
+        }
+      },
       restartMatch: () => {
+        if (activeVehicleId) exitActiveVehicle();
+        helmetLevel = 0;
+        helmetHp = 0;
+        vestLevel = 0;
+        packLevel = 0;
+        isCovering = false;
         hp = rpgTotals.maxHp;
         armor = rpgTotals.maxArmor;
         kills = 0;
@@ -1683,9 +2181,9 @@ export function SurvivalArena3D({
         matchCredits = 180;
         waveStatus = 'combat';
         winnerName = null;
-        zoneRadius = 102;
+        zoneRadius = 210;
         zonePhase = 1;
-        offlineZoneShrinkTimer = 20;
+        offlineZoneShrinkTimer = 22;
         killFeed.length = 0;
         const sp =
           arenaMode === 'survival'
@@ -1696,6 +2194,14 @@ export function SurvivalArena3D({
         slotAmmo.primary = slotStats.primary.magSize;
         slotAmmo.secondary = slotStats.secondary.magSize;
         slotAmmo.rpg = slotStats.rpg.magSize;
+        slotReserve.primary = Math.max(20, Math.round(slotStats.primary.magSize * 2.5));
+        slotReserve.secondary = Math.max(16, Math.round(slotStats.secondary.magSize * 2.5));
+        slotReserve.rpg = 2;
+        for (const sup of supplyPickups) {
+          sup.active = true;
+          sup.respawnTimer = 0;
+          sup.mesh.visible = true;
+        }
         if (mpClient) {
           mpClient.send({ type: 'restart_survival' });
         } else if (arenaMode === 'survival') {
@@ -1725,6 +2231,15 @@ export function SurvivalArena3D({
     let prevTime = performance.now();
     let elapsed = 0;
     let netSyncAccum = 0;
+    let vehSyncAccum = 0;
+    let netHeartbeat = 0;
+    let lastNetX = playerPos.x;
+    let lastNetY = playerPos.y;
+    let lastNetZ = playerPos.z;
+    let lastNetYaw = yaw;
+    let lastNetCrouch = isCrouching;
+    let lastNetCover = isCovering;
+    let lastNetVeh: string | null = activeVehicleId;
     let hudAccum = 0;
     let stepAccum = 0;
     let rewardsFlushedForGameOver = false;
@@ -1736,8 +2251,11 @@ export function SurvivalArena3D({
       elapsed += dt;
 
       arena.update(elapsed);
+      weatherCtrl.update(dt, camera.position);
+      vehicleFleet.update(dt, elapsed);
       debrisSystem.update(scene, dt);
       jumpPadCooldown = Math.max(0, jumpPadCooldown - dt);
+      emptyClickCooldown = Math.max(0, emptyClickCooldown - dt);
       comboTimer = Math.max(0, comboTimer - dt);
       if (comboTimer <= 0) comboKills = 0;
       uavActiveLeft = Math.max(0, uavActiveLeft - dt);
@@ -1761,16 +2279,46 @@ export function SurvivalArena3D({
           playerPos.set(sp[0], 1.68, sp[1]);
           floorY = arena.getFloorHeightAt(sp[0], sp[1]);
           hp = rpgTotals.maxHp;
-          armor = rpgTotals.maxArmor;
+          armor = getEffectiveMaxArmor();
           streakKills = 0;
           alertMessage = '¡REAPARICIÓN EN COMBATE!';
           alertTimer = 1.8;
         }
       }
 
-      // Movement + Slide + Jump + Elevated Ramps/Platforms + Jump Pads
+      // Proximity check for Cover Parapets & Vehicles
+      nearCover = false;
+      let nearestCoverDist = Infinity;
+      if (!activeVehicleId) {
+        for (const cp of arena.coverParapets) {
+          const d = Math.hypot(playerPos.x - cp.x, playerPos.z - cp.z);
+          if (d < cp.radius) {
+            nearCover = true;
+          }
+          if (d < nearestCoverDist) nearestCoverDist = d;
+        }
+        if (isCovering && nearestCoverDist > 3.6) {
+          isCovering = false;
+        }
+      }
+
+      nearVehicleName = null;
+      if (!activeVehicleId) {
+        let bestVDist = 5.6;
+        for (const v of vehicleFleet.vehicles) {
+          if (v.destroyed || (v.driverId && v.driverId !== myPlayerId)) continue;
+          const d = Math.hypot(v.position.x - playerPos.x, v.position.z - playerPos.z);
+          if (d < bestVDist) {
+            bestVDist = d;
+            nearVehicleName = v.name;
+          }
+        }
+      }
+
+      // Movement (Vehicle Driving OR Infantry + Slide + Jump + Cover)
       movingNow = false;
       let sprintingNow = false;
+      const activeVeh = getActiveVehicle();
       if (hp > 0 && waveStatus !== 'gameover') {
         let forward = stickMove.y;
         let strafe = stickMove.x;
@@ -1779,93 +2327,192 @@ export function SurvivalArena3D({
         if (keys.has('KeyD') || keys.has('ArrowRight')) strafe += 1;
         if (keys.has('KeyA') || keys.has('ArrowLeft')) strafe -= 1;
 
-        sprintingNow = (isSprinting || keys.has('ShiftLeft')) && forward > 0.2 && !isCrouching;
-        if (slideTimer > 0) {
-          slideTimer -= dt;
-          movingNow = true;
-          const res = resolveCylinderColliders(
-            playerPos.x + slideDirX * 11.4 * dt,
-            playerPos.z + slideDirZ * 11.4 * dt,
-            0.55,
-            arena.colliders,
-            arena.bounds,
-            floorY
-          );
-          playerPos.x = res.x;
-          playerPos.z = res.z;
-        } else {
-          const mag = Math.hypot(forward, strafe);
-          if (mag > 0.05) {
-            movingNow = true;
-            const nf = forward / Math.max(1, mag);
-            const ns = strafe / Math.max(1, mag);
-            const speed =
-              (sprintingNow ? 8.6 : isCrouching ? 3.9 : 5.8) *
-              rpgTotals.speedMult *
-              (isAds ? 0.68 : 1);
-            const sinY = Math.sin(yaw);
-            const cosY = Math.cos(yaw);
-            const dx = (-sinY * nf + cosY * ns) * speed * dt;
-            const dz = (-cosY * nf - sinY * ns) * speed * dt;
+        if (activeVeh) {
+          movingNow = Math.abs(forward) > 0.1 || Math.abs(strafe) > 0.1;
+          const turnRate = activeVeh.kind === 'tank' ? 1.55 : activeVeh.kind === 'heli' ? 1.85 : 2.15;
+          if (Math.abs(strafe) > 0.05) {
+            activeVeh.yaw -= strafe * turnRate * dt;
+            yaw -= strafe * turnRate * dt * 0.65;
+          }
+          const accel = activeVeh.kind === 'tank' ? 14 : activeVeh.kind === 'heli' ? 24 : 22;
+          const targetSpd = forward * activeVeh.maxSpeed;
+          activeVeh.speed = THREE.MathUtils.lerp(activeVeh.speed, targetSpd, Math.min(1, dt * (accel / activeVeh.maxSpeed) * 2.5));
 
-            const resolved = resolveCylinderColliders(
-              playerPos.x + dx,
-              playerPos.z + dz,
+          const vx = -Math.sin(activeVeh.yaw) * activeVeh.speed * dt;
+          const vz = -Math.cos(activeVeh.yaw) * activeVeh.speed * dt;
+
+          if (activeVeh.kind === 'heli') {
+            const climbKey = (keys.has('Space') ? 1 : 0) - ((keys.has('KeyC') || keys.has('ControlLeft')) ? 1 : 0);
+            const altDir = heliAltInput !== 0 ? heliAltInput : climbKey;
+            activeVeh.altitude = THREE.MathUtils.clamp(activeVeh.altitude + altDir * 14 * dt, 0, 62);
+            activeVeh.position.x = THREE.MathUtils.clamp(activeVeh.position.x + vx, arena.bounds.minX + 4, arena.bounds.maxX - 4);
+            activeVeh.position.z = THREE.MathUtils.clamp(activeVeh.position.z + vz, arena.bounds.minZ + 4, arena.bounds.maxZ - 4);
+            const groundH = arena.getFloorHeightAt(activeVeh.position.x, activeVeh.position.z);
+            activeVeh.position.y = THREE.MathUtils.lerp(activeVeh.position.y, groundH, Math.min(1, dt * 8));
+            if (activeVeh.altitude > 0.3 || Math.abs(activeVeh.speed) > 1) {
+              vehEngineSoundAcc += dt;
+              if (vehEngineSoundAcc >= 0.12) {
+                vehEngineSoundAcc = 0;
+                audioSynth.playHeliRotorPulse();
+              }
+            }
+          } else {
+            const res = resolveCylinderColliders(
+              activeVeh.position.x + vx,
+              activeVeh.position.z + vz,
+              activeVeh.radius,
+              arena.colliders,
+              arena.bounds,
+              0
+            );
+            activeVeh.position.x = res.x;
+            activeVeh.position.z = res.z;
+            const groundH = arena.getFloorHeightAt(res.x, res.z);
+            activeVeh.position.y = THREE.MathUtils.lerp(activeVeh.position.y, groundH, Math.min(1, dt * 12));
+            if (activeVeh.turretGroup) {
+              activeVeh.turretGroup.rotation.y = yaw - activeVeh.yaw;
+            }
+            if (Math.abs(activeVeh.speed) > 1.2) {
+              vehEngineSoundAcc += dt;
+              if (vehEngineSoundAcc >= 0.15) {
+                vehEngineSoundAcc = 0;
+                audioSynth.playVehicleEngineTick(
+                  activeVeh.kind,
+                  Math.abs(activeVeh.speed) / activeVeh.maxSpeed
+                );
+              }
+            }
+            // Ramming bots with Tank / Armored Jeep
+            if (Math.abs(activeVeh.speed) > 7.5) {
+              for (const bot of bots.values()) {
+                if (!bot.alive) continue;
+                if (Math.hypot(bot.x - activeVeh.position.x, bot.z - activeVeh.position.z) < activeVeh.radius + 0.9) {
+                  applyBotDamage(bot, 145, false, true);
+                }
+              }
+            }
+          }
+
+          playerPos.set(
+            activeVeh.position.x,
+            activeVeh.position.y + activeVeh.altitude + 1.8,
+            activeVeh.position.z
+          );
+          floorY = activeVeh.position.y;
+
+          vehSyncAccum += dt;
+          if (mpClient && vehSyncAccum >= 0.08) {
+            vehSyncAccum = 0;
+            mpClient.send({
+              type: 'vehicle_sync',
+              vehicleId: activeVeh.id,
+              x: Math.round(activeVeh.position.x * 100) / 100,
+              y: Math.round(activeVeh.position.y * 100) / 100,
+              z: Math.round(activeVeh.position.z * 100) / 100,
+              yaw: Math.round(activeVeh.yaw * 100) / 100,
+              altitude: Math.round(activeVeh.altitude * 100) / 100,
+              driverId: myPlayerId,
+              hp: Math.round(activeVeh.hp),
+              destroyed: activeVeh.destroyed,
+            });
+          }
+        } else {
+          sprintingNow = (isSprinting || keys.has('ShiftLeft')) && forward > 0.2 && !isCrouching && !isCovering;
+          if (slideTimer > 0) {
+            slideTimer -= dt;
+            movingNow = true;
+            const res = resolveCylinderColliders(
+              playerPos.x + slideDirX * 11.4 * dt,
+              playerPos.z + slideDirZ * 11.4 * dt,
               0.55,
               arena.colliders,
               arena.bounds,
               floorY
             );
-            playerPos.x = resolved.x;
-            playerPos.z = resolved.z;
+            playerPos.x = res.x;
+            playerPos.z = res.z;
+          } else {
+            const mag = Math.hypot(forward, strafe);
+            if (mag > 0.05) {
+              movingNow = true;
+              const nf = forward / Math.max(1, mag);
+              const ns = strafe / Math.max(1, mag);
+              const speed =
+                (sprintingNow ? 8.8 : isCovering ? 3.5 : isCrouching ? 3.9 : 5.9) *
+                rpgTotals.speedMult *
+                (isAds ? 0.68 : 1);
+              const sinY = Math.sin(yaw);
+              const cosY = Math.cos(yaw);
+              const dx = (-sinY * nf + cosY * ns) * speed * dt;
+              const dz = (-cosY * nf - sinY * ns) * speed * dt;
 
-            walkPhase += dt * (sprintingNow ? 14 : 9.5);
-            stepAccum += dt * (sprintingNow ? 1.5 : 1.0);
-            if (stepAccum > 0.42 && jumpHeightOffset < 0.05) {
-              stepAccum = 0;
-              audioSynth.playFootstep();
+              const resolved = resolveCylinderColliders(
+                playerPos.x + dx,
+                playerPos.z + dz,
+                0.55,
+                arena.colliders,
+                arena.bounds,
+                floorY
+              );
+              playerPos.x = resolved.x;
+              playerPos.z = resolved.z;
+
+              walkPhase += dt * (sprintingNow ? 14 : 9.5);
+              stepAccum += dt * (sprintingNow ? 1.5 : 1.0);
+              if (stepAccum > 0.42 && jumpHeightOffset < 0.05) {
+                stepAccum = 0;
+                audioSynth.playFootstep();
+              }
             }
           }
-        }
 
-        // Elevated platform & ramp height support
-        const targetGroundY = arena.getFloorHeightAt(playerPos.x, playerPos.z);
-        const totalWorldY = floorY + jumpHeightOffset;
-        if (totalWorldY > targetGroundY || velocityY > 0) {
-          floorY = targetGroundY;
-          jumpHeightOffset = Math.max(0, totalWorldY - floorY);
-          velocityY -= 17.5 * dt;
-          jumpHeightOffset += velocityY * dt;
-          if (jumpHeightOffset <= 0) {
+          // Elevated platform, stairs & bridge deck height support
+          const targetGroundY = arena.getFloorHeightAt(playerPos.x, playerPos.z);
+          const totalWorldY = floorY + jumpHeightOffset;
+          if (totalWorldY > targetGroundY || velocityY > 0) {
+            floorY = targetGroundY;
+            jumpHeightOffset = Math.max(0, totalWorldY - floorY);
+            velocityY -= 17.5 * dt;
+            jumpHeightOffset += velocityY * dt;
+            if (jumpHeightOffset <= 0) {
+              jumpHeightOffset = 0;
+              velocityY = 0;
+            }
+          } else {
+            floorY = THREE.MathUtils.lerp(floorY, targetGroundY, Math.min(1, dt * 16));
             jumpHeightOffset = 0;
-            velocityY = 0;
           }
-        } else {
-          floorY = THREE.MathUtils.lerp(floorY, targetGroundY, Math.min(1, dt * 16));
-          jumpHeightOffset = 0;
-        }
 
-        // Kinetic Jump Pads launch!
-        if (jumpPadCooldown <= 0 && jumpHeightOffset < 0.4) {
-          for (const jp of arena.jumpPads) {
-            if (Math.hypot(playerPos.x - jp.x, playerPos.z - jp.z) < jp.radius) {
-              velocityY = jp.boostY;
-              jumpHeightOffset = 0.25;
-              jumpPadCooldown = 0.85;
-              audioSynth.playJumpPad();
-              alertMessage = '¡IMPULSO CINÉTICO ACTIVADO!';
-              alertTimer = 1.4;
-              break;
+          // Kinetic Jump Pads launch!
+          if (jumpPadCooldown <= 0 && jumpHeightOffset < 0.4) {
+            for (const jp of arena.jumpPads) {
+              if (Math.hypot(playerPos.x - jp.x, playerPos.z - jp.z) < jp.radius) {
+                velocityY = jp.boostY;
+                jumpHeightOffset = 0.25;
+                jumpPadCooldown = 0.85;
+                audioSynth.playJumpPad();
+                alertMessage = '¡IMPULSO CINÉTICO ACTIVADO!';
+                alertTimer = 1.4;
+                break;
+              }
             }
           }
         }
       }
 
-      const targetStandY = isCrouching ? 1.12 : 1.68;
-      eyeHeightCurrent = THREE.MathUtils.lerp(eyeHeightCurrent, targetStandY, Math.min(1, dt * 12));
-      playerPos.y = floorY + eyeHeightCurrent + jumpHeightOffset;
+      if (!activeVeh) {
+        const targetStandY = isCovering
+          ? isAds || isFiring
+            ? 1.38
+            : 1.04
+          : isCrouching
+          ? 1.12
+          : 1.68;
+        eyeHeightCurrent = THREE.MathUtils.lerp(eyeHeightCurrent, targetStandY, Math.min(1, dt * 12));
+        playerPos.y = floorY + eyeHeightCurrent + jumpHeightOffset;
+      }
 
-      // Supply pickups rotation + collection
+      // Supply & Tactical Gear pickups rotation + scavenge collection
       for (const sup of supplyPickups) {
         if (!sup.active) {
           sup.respawnTimer -= dt;
@@ -1876,29 +2523,58 @@ export function SurvivalArena3D({
           continue;
         }
         sup.mesh.rotation.y += dt * 1.8;
-        sup.mesh.position.y = 0.45 + Math.sin(elapsed * 3.2) * 0.12;
-        if (hp > 0 && Math.hypot(playerPos.x - sup.x, playerPos.z - sup.z) < 1.85) {
+        const supBaseH = arena.getFloorHeightAt(sup.x, sup.z);
+        sup.mesh.position.y = supBaseH + 0.48 + Math.sin(elapsed * 3.2) * 0.12;
+        if (!activeVeh && hp > 0 && Math.hypot(playerPos.x - sup.x, playerPos.z - sup.z) < 2.0) {
           sup.active = false;
           sup.mesh.visible = false;
-          sup.respawnTimer = 15;
-          audioSynth.playReloadEnd();
+          sup.respawnTimer = 24;
           if (sup.kind === 'medkit') {
+            audioSynth.playReloadEnd();
             hp = Math.min(rpgTotals.maxHp, hp + 55);
             alertMessage = '+55 VIDA RECOGIDA';
             mpClient?.send({ type: 'pickup_supply', kind: 'medkit' });
           } else if (sup.kind === 'armor') {
-            armor = Math.min(rpgTotals.maxArmor, armor + 65);
-            alertMessage = '+65 BLINDAJE RECOGIDO';
+            audioSynth.playGearEquip();
+            armor = Math.min(getEffectiveMaxArmor(), armor + 65);
+            alertMessage = '+65 PLACA DE BLINDAJE';
             mpClient?.send({ type: 'pickup_supply', kind: 'armor' });
+          } else if (sup.kind === 'vest') {
+            audioSynth.playGearEquip();
+            vestLevel = Math.min(3, vestLevel + 1) as GearTier;
+            armor = getEffectiveMaxArmor();
+            alertMessage = `CHALECO TÁCTICO NV.${vestLevel} RECOGIDO`;
+          } else if (sup.kind === 'helmet') {
+            audioSynth.playGearEquip();
+            helmetLevel = Math.min(3, helmetLevel + 1) as GearTier;
+            helmetHp = getMaxHelmetHp(helmetLevel);
+            alertMessage = `CASCO BALÍSTICO NV.${helmetLevel} RECOGIDO`;
+          } else if (sup.kind === 'pack') {
+            audioSynth.playGearEquip();
+            packLevel = Math.min(3, packLevel + 1) as GearTier;
+            slotReserve.primary = Math.min(getMaxReserve('primary'), slotReserve.primary + slotStats.primary.magSize);
+            alertMessage = `MOCHILA TÁCTICA NV.${packLevel} (+RESERVA)`;
+          } else if (sup.kind === 'grenade') {
+            audioSynth.playAmmoPickup();
+            grenadeCount = Math.min(getMaxGrenades(), grenadeCount + 2);
+            alertMessage = '+2 GRANADAS FRAG RECOGIDAS';
           } else {
-            slotAmmo.primary = slotStats.primary.magSize;
-            slotAmmo.secondary = slotStats.secondary.magSize;
-            slotAmmo.rpg = slotStats.rpg.magSize;
-            grenadeCount = Math.min(4, grenadeCount + 1);
-            isReloading = false;
-            alertMessage = 'MUNICIÓN + GRANADA RECARGADA';
+            audioSynth.playAmmoPickup();
+            slotReserve.primary = Math.min(
+              getMaxReserve('primary'),
+              slotReserve.primary + Math.round(slotStats.primary.magSize * 2.2)
+            );
+            slotReserve.secondary = Math.min(
+              getMaxReserve('secondary'),
+              slotReserve.secondary + Math.round(slotStats.secondary.magSize * 2)
+            );
+            slotReserve.rpg = Math.min(getMaxReserve('rpg'), slotReserve.rpg + 1);
+            if (slotAmmo[activeSlot] === 0 && !isReloading) {
+              startReload();
+            }
+            alertMessage = 'CAJA DE MUNICIÓN RECOGIDA';
           }
-          alertTimer = 1.6;
+          alertTimer = 1.8;
         }
       }
 
@@ -1907,10 +2583,10 @@ export function SurvivalArena3D({
       const outsideZone = arenaMode === 'battle_royale' && distFromCenter > zoneRadius;
       if (!isOnline && arenaMode === 'battle_royale' && waveStatus === 'combat') {
         offlineZoneShrinkTimer -= dt;
-        if (offlineZoneShrinkTimer <= 0 && zoneRadius > 12) {
-          zoneRadius = Math.max(12, zoneRadius - 14);
+        if (offlineZoneShrinkTimer <= 0 && zoneRadius > 18) {
+          zoneRadius = Math.max(18, zoneRadius - 26);
           zonePhase += 1;
-          offlineZoneShrinkTimer = 20;
+          offlineZoneShrinkTimer = 22;
           alertMessage = `¡ZONA SEGURA REDUCIDA A ${zoneRadius}m!`;
           alertTimer = 2.6;
         }
@@ -1922,34 +2598,58 @@ export function SurvivalArena3D({
             damageFlash = 0.6;
             damageAngleDeg = null;
             audioSynth.playPlayerHit();
-            if (hp <= 0) waveStatus = 'gameover';
+            if (hp <= 0) {
+              if (activeVehicleId) exitActiveVehicle();
+              waveStatus = 'gameover';
+            }
           }
         }
       }
 
-      // Camera, dynamic crosshair spread & recoil
+      // Camera (First-Person Combat OR Third-Person Vehicle Chase), spread & recoil
       recoilPitch = THREE.MathUtils.lerp(recoilPitch, 0, Math.min(1, dt * 11));
       recoilYaw = THREE.MathUtils.lerp(recoilYaw, 0, Math.min(1, dt * 11));
       weaponKickZ = THREE.MathUtils.lerp(weaponKickZ, 0, Math.min(1, dt * 14));
       boltKick = Math.max(0, boltKick - dt * 14);
       inspectTimer = Math.max(0, inspectTimer - dt);
 
-      const targetSpread = isAds ? 4 : sprintingNow ? 19 : movingNow ? 14 : isCrouching ? 6 : 9;
+      const targetSpread = activeVeh
+        ? 6
+        : isAds
+        ? 4
+        : sprintingNow
+        ? 19
+        : movingNow
+        ? 14
+        : isCrouching || isCovering
+        ? 6
+        : 9;
       crosshairSpread = THREE.MathUtils.lerp(crosshairSpread, targetSpread, Math.min(1, dt * 12));
 
-      const bobY = jumpHeightOffset > 0.05 ? 0 : Math.sin(walkPhase) * 0.03;
-      camera.position.set(playerPos.x, playerPos.y + bobY, playerPos.z);
       camera.rotation.order = 'YXZ';
       camera.rotation.y = yaw + recoilYaw;
       camera.rotation.x = Math.max(-1.0, Math.min(1.0, pitch + recoilPitch));
 
-      const targetFov = isAds ? slotStats[activeSlot].adsFov : sprintingNow ? 77 : 72;
+      if (activeVeh) {
+        const chaseDist = activeVeh.kind === 'heli' ? 11.5 : activeVeh.kind === 'tank' ? 9.6 : 7.4;
+        const chaseHeight = activeVeh.kind === 'heli' ? 4.3 : activeVeh.kind === 'tank' ? 4.4 : 3.2;
+        const camX = activeVeh.position.x + Math.sin(yaw) * chaseDist;
+        const camZ = activeVeh.position.z + Math.cos(yaw) * chaseDist;
+        const groundUnderCam = arena.getFloorHeightAt(camX, camZ) + 0.85;
+        const camY = Math.max(groundUnderCam, activeVeh.position.y + activeVeh.altitude + chaseHeight - pitch * 3.5);
+        camera.position.set(camX, camY, camZ);
+      } else {
+        const bobY = jumpHeightOffset > 0.05 || isCovering ? 0 : Math.sin(walkPhase) * 0.03;
+        camera.position.set(playerPos.x, playerPos.y + bobY, playerPos.z);
+      }
+
+      const targetFov = activeVeh ? 78 : isAds ? slotStats[activeSlot].adsFov : sprintingNow ? 77 : 72;
       if (Math.abs(camera.fov - targetFov) > 0.1) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 14));
         camera.updateProjectionMatrix();
       }
 
-      if (builtWeapon) {
+      if (builtWeapon && !activeVeh) {
         const mult = progress.rpgClass === 'vanguardia' && skillActiveLeft > 0 ? 0.45 : 1;
         const reloadDur = Math.max(0.1, slotStats[activeSlot].reloadTimeSec * mult);
         applyWeaponViewmodelMotion(builtWeapon, {
@@ -1982,8 +2682,7 @@ export function SurvivalArena3D({
           (centerHits[0].object.userData?.enemyId || centerHits[0].object.userData?.remotePlayerId)
         ) {
           targetLocked = true;
-        } else if (autoFireRef.current || isFiring) {
-          // Subtle CoD Mobile aim-assist cone (~2.3 deg around crosshair)
+        } else if (!activeVeh && (autoFireRef.current || isFiring)) {
           const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
           const candidateTargets: THREE.Vector3[] = [];
           for (const b of bots.values()) {
@@ -2001,10 +2700,9 @@ export function SurvivalArena3D({
           for (const tgt of candidateTargets) {
             const toTgt = tgt.clone().sub(camera.position);
             const dist = toTgt.length();
-            if (dist < 1 || dist > 48) continue;
+            if (dist < 1 || dist > 56) continue;
             const dot = camDir.dot(toTgt.clone().normalize());
             if (dot > 0.9965) {
-              // Verify LOS isn't blocked by wall
               raycaster.set(camera.position, toTgt.clone().normalize());
               const wallHits = raycaster.intersectObjects(arena.shootableWorldMeshes, false);
               if (wallHits.length === 0 || wallHits[0].distance > dist - 0.5) {
@@ -2023,14 +2721,17 @@ export function SurvivalArena3D({
         }
       }
 
-      // Reload & firing (manual OR Auto-Fire)
+      // Reload (consuming limited reserve) & firing (manual OR Auto-Fire)
       fireCooldown = Math.max(0, fireCooldown - dt);
       if (isReloading) {
         const mult = progress.rpgClass === 'vanguardia' && skillActiveLeft > 0 ? 0.45 : 1;
         reloadElapsed += dt;
         const targetTime = slotStats[activeSlot].reloadTimeSec * mult;
         if (reloadElapsed >= targetTime) {
-          slotAmmo[activeSlot] = slotStats[activeSlot].magSize;
+          const needed = slotStats[activeSlot].magSize - slotAmmo[activeSlot];
+          const take = Math.min(needed, slotReserve[activeSlot]);
+          slotAmmo[activeSlot] += take;
+          slotReserve[activeSlot] -= take;
           isReloading = false;
           audioSynth.playReloadEnd();
         }
@@ -2107,18 +2808,9 @@ export function SurvivalArena3D({
             const distToP = _vTmp2.copy(playerPos).distanceTo(blastPos);
             if (distToP < fg.blastRadius && hp > 0) {
               const gDmg = Math.round(fg.damage * (1 - distToP / fg.blastRadius));
-              hp = Math.max(0, hp - gDmg);
-              damageFlash = 0.9;
-              const angToB = Math.atan2(blastPos.x - playerPos.x, blastPos.z - playerPos.z);
-              damageAngleDeg = THREE.MathUtils.radToDeg(yaw - angToB + Math.PI);
-              audioSynth.playPlayerHit();
-              if (hp <= 0) {
-                streakKills = 0;
-                if (arenaMode === 'pvp') {
-                  offlineRespawnTimer = 3.0;
-                } else {
-                  waveStatus = 'gameover';
-                }
+              applyPlayerDamage(gDmg, blastPos, false);
+              if (hp <= 0 && arenaMode === 'pvp') {
+                offlineRespawnTimer = 3.0;
               }
             }
             const mat = new THREE.MeshBasicMaterial({ color: 0xff7a18, transparent: true, opacity: 0.88 });
@@ -2474,31 +3166,15 @@ export function SurvivalArena3D({
                 }
               }
             } else if (!isOnline && Math.random() < (isBoss ? 0.72 : bot.isPvpBot ? 0.44 : 0.48)) {
-              const titanShield = progress.rpgClass === 'titan' && skillActiveLeft > 0 ? 0.5 : 1;
               const rawDmg = Math.round(
-                (isBoss ? 14 : bot.isPvpBot ? 11 : 8) * (1 + round * 0.05) * titanShield
+                (isBoss ? 14 : bot.isPvpBot ? 11 : 8) * (1 + round * 0.05)
               );
-              if (armor > 0) {
-                const abs = Math.min(armor, Math.round(rawDmg * 0.75));
-                armor = Math.max(0, armor - abs);
-                hp = Math.max(0, hp - Math.max(1, rawDmg - abs));
-              } else {
-                hp = Math.max(0, hp - rawDmg);
-              }
-              damageFlash = 0.85;
-              const angToBot = Math.atan2(bot.x - playerPos.x, bot.z - playerPos.z);
-              damageAngleDeg = THREE.MathUtils.radToDeg(yaw - angToBot + Math.PI);
-              audioSynth.playPlayerHit();
-              if (hp <= 0) {
-                streakKills = 0;
-                if (arenaMode === 'pvp') {
-                  offlineRespawnTimer = 3.0;
-                  pushKillFeed(`${bot.name} → Tú`);
-                  alertMessage = `¡ABATIDO POR ${bot.name}! REAPARECIENDO...`;
-                  alertTimer = 2.8;
-                } else {
-                  waveStatus = 'gameover';
-                }
+              const isHeadChance = Math.random() < 0.16;
+              applyPlayerDamage(rawDmg, _vTmp3.set(bot.x, 1.4, bot.z), isHeadChance);
+              if (hp <= 0 && arenaMode === 'pvp') {
+                pushKillFeed(`${bot.name} → Tú`);
+                alertMessage = `¡ABATIDO POR ${bot.name}! REAPARECIENDO...`;
+                alertTimer = 2.8;
               }
             }
           } else if (blockers[0].object.userData?.propId) {
@@ -2557,12 +3233,17 @@ export function SurvivalArena3D({
           }
           continue;
         }
+        rp.built.root.visible = !rp.data.vehicleId;
+        // Dead-reckoning prediction + exponential damping for smooth anti-lag motion
+        rp.targetPos.x += rp.vel.x * dt * 0.28;
+        rp.targetPos.z += rp.vel.z * dt * 0.28;
+        rp.vel.multiplyScalar(Math.max(0, 1 - dt * 6));
         const moveDist = rp.built.root.position.distanceTo(rp.targetPos);
-        rp.built.root.position.lerp(rp.targetPos, Math.min(1, dt * 12));
+        rp.built.root.position.lerp(rp.targetPos, 1 - Math.exp(-13 * dt));
         rp.built.root.rotation.y = rp.targetYaw + Math.PI;
         rp.built.bodyPivot.position.y = THREE.MathUtils.lerp(
           rp.built.bodyPivot.position.y,
-          rp.data.crouching ? -0.42 : 0,
+          rp.data.crouching || rp.data.covering ? -0.42 : 0,
           dt * 10
         );
         if (moveDist > 0.03) {
@@ -2605,7 +3286,7 @@ export function SurvivalArena3D({
           const headWorld = new THREE.Vector3(bot.x, 2.02, bot.z);
           const toBot = headWorld.clone().sub(camera.position);
           const d = toBot.length();
-          if (d < 46 && toBot.dot(camForward) > 0.3) {
+          if (d < 54 && toBot.dot(camForward) > 0.3) {
             const proj = headWorld.project(camera);
             if (proj.z < 1) {
               projectedEntities.push({
@@ -2623,7 +3304,7 @@ export function SurvivalArena3D({
         }
       }
 
-      // Sync local entry in roster map & send WebSocket update (~20Hz)
+      // Sync local entry in roster map & send quantized delta-throttled WebSocket update (~15Hz max)
       const meEntry = playersRosterMap.get(myPlayerId);
       if (meEntry) {
         meEntry.x = playerPos.x;
@@ -2631,6 +3312,8 @@ export function SurvivalArena3D({
         meEntry.z = playerPos.z;
         meEntry.yaw = yaw;
         meEntry.crouching = isCrouching;
+        meEntry.covering = isCovering;
+        meEntry.vehicleId = activeVehicleId;
         meEntry.hp = Math.round(hp);
         meEntry.armor = Math.round(armor);
         meEntry.kills = kills;
@@ -2640,20 +3323,42 @@ export function SurvivalArena3D({
       }
 
       netSyncAccum += dt;
-      if (mpClient && netSyncAccum >= 0.05) {
-        netSyncAccum = 0;
-        mpClient.send({
-          type: 'player_update',
-          x: playerPos.x,
-          y: playerPos.y,
-          z: playerPos.z,
-          yaw,
-          crouching: isCrouching,
-          hp: Math.round(hp),
-          armor: Math.round(armor),
-          alive: hp > 0,
-          weaponId: weaponSlots[activeSlot],
-        });
+      netHeartbeat += dt;
+      if (mpClient && netSyncAccum >= 0.066) {
+        const movedEnough =
+          Math.abs(playerPos.x - lastNetX) > 0.05 ||
+          Math.abs(playerPos.y - lastNetY) > 0.05 ||
+          Math.abs(playerPos.z - lastNetZ) > 0.05 ||
+          Math.abs(yaw - lastNetYaw) > 0.025 ||
+          isCrouching !== lastNetCrouch ||
+          isCovering !== lastNetCover ||
+          activeVehicleId !== lastNetVeh ||
+          netHeartbeat >= 0.45;
+        if (movedEnough) {
+          netSyncAccum = 0;
+          netHeartbeat = 0;
+          lastNetX = playerPos.x;
+          lastNetY = playerPos.y;
+          lastNetZ = playerPos.z;
+          lastNetYaw = yaw;
+          lastNetCrouch = isCrouching;
+          lastNetCover = isCovering;
+          lastNetVeh = activeVehicleId;
+          mpClient.send({
+            type: 'player_update',
+            x: Math.round(playerPos.x * 100) / 100,
+            y: Math.round(playerPos.y * 100) / 100,
+            z: Math.round(playerPos.z * 100) / 100,
+            yaw: Math.round(yaw * 100) / 100,
+            crouching: isCrouching,
+            covering: isCovering,
+            vehicleId: activeVehicleId,
+            hp: Math.round(hp),
+            armor: Math.round(armor),
+            alive: hp > 0,
+            weaponId: weaponSlots[activeSlot],
+          });
+        }
       }
 
       // Push React HUD + Radar Blips snapshot ~20Hz
@@ -2686,6 +3391,7 @@ export function SurvivalArena3D({
 
         const aliveHumanOpponents = Array.from(remotePlayers.values()).filter((rp) => rp.data.alive)
           .length;
+        const vehNow = getActiveVehicle();
 
         setHud({
           arenaMode,
@@ -2695,14 +3401,23 @@ export function SurvivalArena3D({
           hp,
           maxHp: rpgTotals.maxHp,
           armor,
-          maxArmor: rpgTotals.maxArmor,
+          maxArmor: getEffectiveMaxArmor(),
           ammo: slotAmmo[activeSlot],
           maxAmmo: stats.magSize,
+          reserveAmmo: slotReserve[activeSlot],
+          maxReserveAmmo: getMaxReserve(activeSlot),
+          helmetLevel,
+          helmetHp,
+          maxHelmetHp: getMaxHelmetHp(helmetLevel),
+          vestLevel,
+          packLevel,
           isReloading,
           reloadProgress: Math.min(1, reloadElapsed / Math.max(0.1, stats.reloadTimeSec)),
           isAds,
           isSprinting,
           isCrouching,
+          isCovering,
+          nearCover,
           activeSlot,
           weaponName: WEAPONS[weaponSlots[activeSlot]].name,
           optic: stats.optic,
@@ -2736,6 +3451,22 @@ export function SurvivalArena3D({
           crosshairSpread,
           damageAngleDeg,
           medalBanner,
+          weather: weatherCtrl.getWeather(),
+          timeOfDayHours: weatherCtrl.getTimeOfDayHours(),
+          timeLabel: weatherCtrl.getTimeLabel(),
+          lightningFlash: weatherCtrl.getLightningFlash(),
+          nearVehicleName,
+          inVehicle: vehNow
+            ? {
+                kind: vehNow.kind,
+                name: vehNow.name,
+                hp: vehNow.hp,
+                maxHp: vehNow.maxHp,
+                speedKmh: Math.round(Math.abs(vehNow.speed) * 3.6),
+                altitude: Math.round(vehNow.altitude),
+              }
+            : null,
+          musicEnabled: !mutedRef.current && audioSynth.isMusicEnabled(),
         });
       }
 
@@ -2746,6 +3477,7 @@ export function SurvivalArena3D({
 
     return () => {
       cancelAnimationFrame(animId);
+      audioSynth.stopMusic();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', onResize);
@@ -2766,7 +3498,10 @@ export function SurvivalArena3D({
       for (const fg of frags) scene.remove(fg.mesh);
       for (const as of airstrikes) scene.remove(as.mesh);
       if (builtWeapon) builtWeapon.dispose();
+      camera.remove(headlamp);
       debrisSystem.dispose(scene);
+      weatherCtrl.dispose();
+      vehicleFleet.dispose();
       zoneWallGeo.dispose();
       zoneWallMat.dispose();
       zoneRingGeo.dispose();

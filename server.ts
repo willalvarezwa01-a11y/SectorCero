@@ -21,6 +21,8 @@ interface ServerPlayer {
   z: number;
   yaw: number;
   crouching: boolean;
+  covering: boolean;
+  vehicleId: string | null;
   hp: number;
   maxHp: number;
   armor: number;
@@ -64,14 +66,14 @@ interface RoomState {
 const rooms = new Map<string, RoomState>();
 
 const ARENA_SPAWN_RING: [number, number][] = [
-  [-42, -88],
-  [64, -84],
-  [-88, -10],
-  [88, 10],
-  [-62, 74],
-  [66, 76],
-  [0, -90],
-  [0, 88],
+  [-80, -175],
+  [120, -168],
+  [-175, -20],
+  [175, 20],
+  [-125, 155],
+  [130, 158],
+  [0, -182],
+  [0, 178],
 ];
 
 function maxPlayersForMode(mode: RoomMode): number {
@@ -150,7 +152,7 @@ function spawnWaveEnemies(room: RoomState, round: number) {
       id: bossId,
       role: isTitan ? 'boss_titan' : 'boss_juggernaut',
       x: 0,
-      z: -56,
+      z: -118,
       hp: bossHp,
       maxHp: bossHp,
       alive: true,
@@ -198,7 +200,7 @@ function createRoom(code: string, mode: RoomMode): RoomState {
     bestRound: 1,
     waveStatus: 'combat',
     intermissionEndsAt: 0,
-    zoneRadius: 102,
+    zoneRadius: 210,
     zonePhase: 1,
     nextShrinkAt: Date.now() + 26000,
     winnerName: null,
@@ -254,7 +256,8 @@ async function startServer() {
     }
   });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    req.socket?.setNoDelay?.(true);
     let joinedRoomCode: string | null = null;
     const playerId: string = crypto.randomUUID();
 
@@ -334,6 +337,8 @@ async function startServer() {
           z: spawnZ,
           yaw: room.mode === 'survival' ? 0 : Math.atan2(spawnX, spawnZ),
           crouching: false,
+          covering: false,
+          vehicleId: null,
           hp: maxHp,
           maxHp,
           armor: maxArmor,
@@ -368,11 +373,13 @@ async function startServer() {
       room.lastActivity = Date.now();
 
       if (type === 'player_update') {
-        player.x = clampNum(msg.x, -108, 108, player.x);
-        player.y = clampNum(msg.y, 0.5, 16, player.y);
-        player.z = clampNum(msg.z, -108, 108, player.z);
+        player.x = clampNum(msg.x, -212, 212, player.x);
+        player.y = clampNum(msg.y, 0.5, 120, player.y);
+        player.z = clampNum(msg.z, -212, 212, player.z);
         player.yaw = clampNum(msg.yaw, -Math.PI * 8, Math.PI * 8, player.yaw);
         player.crouching = Boolean(msg.crouching);
+        player.covering = Boolean(msg.covering);
+        player.vehicleId = typeof msg.vehicleId === 'string' ? msg.vehicleId.slice(0, 32) : null;
         if (typeof msg.weaponId === 'string') {
           player.weaponId = msg.weaponId.slice(0, 24);
         }
@@ -399,10 +406,31 @@ async function startServer() {
             z: player.z,
             yaw: player.yaw,
             crouching: player.crouching,
+            covering: player.covering,
+            vehicleId: player.vehicleId,
             hp: player.hp,
             armor: player.armor,
             alive: player.alive,
             weaponId: player.weaponId,
+          },
+          playerId
+        );
+      } else if (type === 'vehicle_sync') {
+        const vehicleId = typeof msg.vehicleId === 'string' ? msg.vehicleId.slice(0, 32) : '';
+        if (!vehicleId) return;
+        broadcast(
+          room,
+          {
+            type: 'vehicle_sync',
+            vehicleId,
+            x: clampNum(msg.x, -212, 212, 0),
+            y: clampNum(msg.y, -2, 120, 0),
+            z: clampNum(msg.z, -212, 212, 0),
+            yaw: clampNum(msg.yaw, -Math.PI * 8, Math.PI * 8, 0),
+            altitude: clampNum(msg.altitude, 0, 100, 0),
+            driverId: msg.driverId ? playerId : null,
+            hp: clampNum(msg.hp, 0, 1000, 300),
+            destroyed: Boolean(msg.destroyed),
           },
           playerId
         );
@@ -508,12 +536,12 @@ async function startServer() {
           type: 'airstrike_call',
           playerId,
           playerName: player.name,
-          targetX: clampNum(msg.targetX, -105, 105, 0),
-          targetZ: clampNum(msg.targetZ, -105, 105, 0),
+          targetX: clampNum(msg.targetX, -205, 205, 0),
+          targetZ: clampNum(msg.targetZ, -205, 205, 0),
         });
       } else if (type === 'restart_survival') {
         room.round = 1;
-        room.zoneRadius = 102;
+        room.zoneRadius = 210;
         room.zonePhase = 1;
         room.nextShrinkAt = Date.now() + 26000;
         room.winnerName = null;
@@ -659,10 +687,10 @@ async function startServer() {
         }
       } else if (room.mode === 'battle_royale' && room.waveStatus === 'combat') {
         let changed = false;
-        if (now >= room.nextShrinkAt && room.zoneRadius > 12) {
-          room.zoneRadius = Math.max(12, room.zoneRadius - 14);
+        if (now >= room.nextShrinkAt && room.zoneRadius > 18) {
+          room.zoneRadius = Math.max(18, room.zoneRadius - 26);
           room.zonePhase += 1;
-          room.nextShrinkAt = now + 18000;
+          room.nextShrinkAt = now + 20000;
           changed = true;
         }
         for (const p of room.players.values()) {
@@ -690,14 +718,45 @@ async function startServer() {
   }, 600);
 
   if (!IS_PROD) {
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
+        hmr: disableHmr ? false : { server },
+        ws: disableHmr ? false : { server },
       },
       appType: 'spa',
     });
+    if (disableHmr) {
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send([
+          'const sheetsMap = new Map();',
+          'export class ErrorOverlay extends HTMLElement {}',
+          'export function createHotContext() {',
+          '  return { data: {}, accept() {}, acceptExports() {}, dispose() {}, prune() {}, invalidate() {}, decline() {}, on() {}, off() {}, send() {} };',
+          '}',
+          'export function injectQuery(url) { return url; }',
+          'export function updateStyle(id, content) {',
+          '  let style = sheetsMap.get(id);',
+          '  if (!style) {',
+          '    style = document.createElement("style");',
+          '    style.setAttribute("type", "text/css");',
+          '    style.setAttribute("data-vite-dev-id", id);',
+          '    document.head.appendChild(style);',
+          '    sheetsMap.set(id, style);',
+          '  }',
+          '  if (style.textContent !== content) style.textContent = content;',
+          '}',
+          'export function removeStyle(id) {',
+          '  const style = sheetsMap.get(id);',
+          '  if (style) { style.remove(); sheetsMap.delete(id); }',
+          '}',
+        ].join('\n'));
+      });
+    }
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');

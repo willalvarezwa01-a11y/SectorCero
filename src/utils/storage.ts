@@ -5,11 +5,13 @@ const STORAGE_KEY = 'sector_cero_progress_v2';
 
 export const DEFAULT_HUD_LAYOUT: CustomHudLayout = {
   joystick: { xPct: 14, yPct: 78, scale: 1.0 },
+  fireLeft: { xPct: 15, yPct: 53, scale: 0.94 },
   sprint: { xPct: 28, yPct: 68, scale: 1.0 },
   skill: { xPct: 29, yPct: 84, scale: 1.0 },
   grenade: { xPct: 64, yPct: 68, scale: 1.0 },
   streak: { xPct: 39, yPct: 76, scale: 1.0 },
   weapons: { xPct: 50, yPct: 90, scale: 1.0 },
+  cover: { xPct: 56, yPct: 80, scale: 0.96 },
   reload: { xPct: 74, yPct: 66, scale: 1.0 },
   crouch: { xPct: 66, yPct: 82, scale: 1.0 },
   jump: { xPct: 76, yPct: 82, scale: 1.0 },
@@ -33,7 +35,7 @@ export function createInitialProgress(): PlayerProgress {
     level: 1,
     xp: 0,
     credits: 450,
-    unlockedWeapons: ['glock19', 'mp5a3', 'rpg7'],
+    unlockedWeapons: ['glock19', 'mp5a3', 'p90', 'fn_fal', 'rpg7'],
     ownedAttachments: {
       'optic:iron': true,
       'muzzle:standard': true,

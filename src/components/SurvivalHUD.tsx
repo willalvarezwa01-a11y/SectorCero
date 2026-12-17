@@ -26,13 +26,16 @@ import {
   ActiveBossHud,
   ArenaMode,
   CustomHudLayout,
+  GearTier,
   HudControlId,
   OpticId,
   RpgClassId,
+  VehicleKind,
+  WeatherType,
 } from '../types/game';
 import { NetPlayer } from '../utils/multiplayerClient';
 import { DEFAULT_HUD_LAYOUT } from '../utils/storage';
-import { getShortWeaponName } from './MissionHUD';
+import { getShortWeaponName } from '../data/weapons';
 
 export interface RadarBlip {
   x: number;
@@ -51,11 +54,20 @@ export interface SurvivalHudState {
   maxArmor: number;
   ammo: number;
   maxAmmo: number;
+  reserveAmmo: number;
+  maxReserveAmmo: number;
+  helmetLevel: GearTier;
+  helmetHp: number;
+  maxHelmetHp: number;
+  vestLevel: GearTier;
+  packLevel: GearTier;
   isReloading: boolean;
   reloadProgress: number;
   isAds: boolean;
   isSprinting: boolean;
   isCrouching: boolean;
+  isCovering: boolean;
+  nearCover: boolean;
   activeSlot: 'primary' | 'secondary' | 'rpg';
   weaponName: string;
   optic: OpticId;
@@ -99,6 +111,20 @@ export interface SurvivalHudState {
   crosshairSpread: number;
   damageAngleDeg: number | null;
   medalBanner: string | null;
+  weather: WeatherType;
+  timeOfDayHours: number;
+  timeLabel: string;
+  lightningFlash: number;
+  nearVehicleName: string | null;
+  inVehicle: {
+    kind: VehicleKind;
+    name: string;
+    hp: number;
+    maxHp: number;
+    speedKmh: number;
+    altitude: number;
+  } | null;
+  musicEnabled: boolean;
 }
 
 export interface SurvivalControlsHandle {
@@ -106,6 +132,9 @@ export interface SurvivalControlsHandle {
   setSprint: (sprinting: boolean) => void;
   triggerJump: () => void;
   toggleCrouch: () => void;
+  toggleCover: () => void;
+  toggleVehicle: () => void;
+  setHeliAltitudeInput: (dir: -1 | 0 | 1) => void;
   applyLookDelta: (dx: number, dy: number) => void;
   setFiring: (firing: boolean) => void;
   toggleAds: () => void;
@@ -115,7 +144,10 @@ export interface SurvivalControlsHandle {
   triggerStreak: () => void;
   switchSlot: (slot: 'primary' | 'secondary' | 'rpg') => void;
   triggerSkill: () => void;
-  buySupply: (item: 'medkit' | 'armor' | 'ammo' | 'rpg_ammo' | 'grenade') => boolean;
+  buySupply: (item: 'medkit' | 'armor' | 'ammo' | 'rpg_ammo' | 'grenade' | 'vest' | 'helmet' | 'pack') => boolean;
+  cycleWeather: () => void;
+  cycleTimeOfDay: () => void;
+  toggleMusic: () => void;
   restartMatch: () => void;
   setAutoFire: (enabled: boolean) => void;
 }
@@ -137,11 +169,13 @@ interface SurvivalHUDProps {
 
 const CONTROL_LABELS: Record<HudControlId, string> = {
   joystick: 'Joystick',
-  fire: 'Botón Disparar',
+  fire: 'Disparar (Derecha)',
+  fireLeft: 'Disparar (Izquierda)',
   ads: 'Apuntar (Mira)',
   reload: 'Recargar',
   jump: 'Saltar',
   crouch: 'Agachar / Deslizar',
+  cover: 'Cubrirse',
   sprint: 'Correr',
   skill: 'Habilidad RPG',
   weapons: 'Armas + Munición',
@@ -185,6 +219,11 @@ export function SurvivalHUD({
     cy: 0,
   });
   const fireDragRef = useRef<{ id: number | null; lastX: number; lastY: number }>({
+    id: null,
+    lastX: 0,
+    lastY: 0,
+  });
+  const fireLeftDragRef = useRef<{ id: number | null; lastX: number; lastY: number }>({
     id: null,
     lastX: 0,
     lastY: 0,
@@ -253,12 +292,31 @@ export function SurvivalHUD({
       ? `ring-2 ${selectedControl === id ? 'ring-amber-400 bg-amber-500/20' : 'ring-sky-400/70'} rounded-xl`
       : '';
 
-  // Minimap coordinate converter (world radius ~112m -> 44px radar radius)
-  const radarScale = 44 / 112;
+  // Minimap coordinate converter (world radius ~214m -> 44px radar radius)
+  const radarScale = 44 / 214;
   const spreadPx = Math.max(3, Math.min(26, hud.crosshairSpread));
+  const weatherLabel =
+    hud.weather === 'rain'
+      ? 'Lluvia'
+      : hud.weather === 'fog'
+      ? 'Niebla'
+      : hud.weather === 'sandstorm'
+      ? 'Tormenta Arena'
+      : 'Despejado';
+  const clockHours = Math.floor(hud.timeOfDayHours) % 24;
+  const clockMins = Math.floor((hud.timeOfDayHours - Math.floor(hud.timeOfDayHours)) * 60);
+  const clockStr = `${String(clockHours).padStart(2, '0')}:${String(clockMins).padStart(2, '0')}`;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between select-none touch-none">
+      {/* Lightning Flash Overlay */}
+      {hud.lightningFlash > 0.05 && (
+        <div
+          className="pointer-events-none fixed inset-0 bg-white"
+          style={{ opacity: Math.min(0.42, hud.lightningFlash * 0.42) }}
+        />
+      )}
+
       {/* Damage Red Vignette or Storm Vignette */}
       {(hud.damageFlash > 0.01 || hud.outsideZone) && (
         <div
@@ -409,11 +467,24 @@ export function SurvivalHUD({
                 {Math.ceil(hud.armor)}/{hud.maxArmor}
               </span>
             </div>
-            <div className="h-1.5 w-full rounded-sm bg-slate-800 overflow-hidden">
+            <div className="h-1.5 w-full rounded-sm bg-slate-800 overflow-hidden mb-1.5">
               <div
                 className="h-full bg-sky-400 transition-transform duration-100 origin-left"
                 style={{ transform: `scaleX(${armorPct / 100})` }}
               />
+            </div>
+
+            {/* Tactical Gear Strip (Casco / Chaleco / Mochila) */}
+            <div className="flex items-center justify-between gap-1 text-[9px] font-bold">
+              <span className={`px-1.5 py-0.5 rounded border ${hud.helmetLevel > 0 ? 'bg-amber-500/20 border-amber-400/50 text-amber-300' : 'bg-slate-900 border-white/10 text-slate-500'}`}>
+                C{hud.helmetLevel} {hud.helmetLevel > 0 ? `${Math.round(hud.helmetHp)}` : ''}
+              </span>
+              <span className={`px-1.5 py-0.5 rounded border ${hud.vestLevel > 0 ? 'bg-sky-500/20 border-sky-400/50 text-sky-300' : 'bg-slate-900 border-white/10 text-slate-500'}`}>
+                CH{hud.vestLevel}
+              </span>
+              <span className={`px-1.5 py-0.5 rounded border ${hud.packLevel > 0 ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300' : 'bg-slate-900 border-white/10 text-slate-500'}`}>
+                MOCH{hud.packLevel}
+              </span>
             </div>
           </div>
         </div>
@@ -458,7 +529,49 @@ export function SurvivalHUD({
                 </>
               )}
             </div>
+            <div className="text-[10px] text-slate-400 mt-0.5 font-mono-num">
+              {clockStr} · {hud.timeLabel} · {weatherLabel}
+              {hud.isCovering ? ' · EN COBERTURA (-40% DAÑO)' : ''}
+            </div>
           </div>
+
+          {hud.inVehicle && (
+            <div className="pointer-events-auto rounded-lg bg-[#090b0f]/92 border border-amber-400/60 px-3 py-1.5 flex items-center gap-3 text-xs">
+              <span className="font-bold text-amber-300">{hud.inVehicle.name}</span>
+              <span className="font-mono-num text-emerald-300">
+                HP {Math.round(hud.inVehicle.hp)}/{hud.inVehicle.maxHp}
+              </span>
+              <span className="font-mono-num text-sky-300">{Math.round(hud.inVehicle.speedKmh)} km/h</span>
+              {hud.inVehicle.kind === 'heli' && (
+                <span className="font-mono-num text-amber-200">ALT {hud.inVehicle.altitude.toFixed(1)}m</span>
+              )}
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  controlsRef.current?.toggleVehicle();
+                }}
+                className="px-2.5 py-1 rounded bg-red-500 hover:bg-red-400 text-white font-bold text-[11px] cursor-pointer"
+              >
+                Bajar [E]
+              </button>
+            </div>
+          )}
+
+          {!hud.inVehicle && hud.nearVehicleName && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                controlsRef.current?.toggleVehicle();
+              }}
+              className="pointer-events-auto px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-lg cursor-pointer"
+            >
+              Subir a {hud.nearVehicleName} [E]
+            </button>
+          )}
 
           {hud.outsideZone && (
             <div className="px-3 py-1 rounded bg-red-600/95 text-white font-bold text-[11px] animate-pulse">
@@ -844,7 +957,7 @@ export function SurvivalHUD({
         <span>{skillReady ? cls.skillName : `${Math.ceil(hud.skillCooldownLeft)}s`}</span>
       </button>
 
-      {/* 4. Weapons Bar + Ammo */}
+      {/* 4. Weapons Bar + Limited Reserve Ammo */}
       <div
         style={makeDraggableStyle('weapons')}
         onPointerDown={(e) => startControlDrag('weapons', e)}
@@ -854,8 +967,12 @@ export function SurvivalHUD({
       >
         <div className="rounded-lg bg-[#0a0c10]/85 border border-white/15 px-2.5 py-1 flex items-center gap-2 text-xs">
           <span className="text-slate-300 truncate max-w-[95px]">{hud.weaponName}</span>
-          <span className="font-mono-num font-bold text-amber-300">
-            {hud.isReloading ? '...' : `${hud.ammo}/${hud.maxAmmo}`}
+          <span
+            className={`font-mono-num font-bold ${
+              hud.ammo === 0 && hud.reserveAmmo === 0 ? 'text-red-400 animate-pulse' : 'text-amber-300'
+            }`}
+          >
+            {hud.isReloading ? '...' : `${hud.ammo} / ${hud.reserveAmmo}`}
           </span>
         </div>
         <div className="flex items-center gap-1">
@@ -998,7 +1115,7 @@ export function SurvivalHUD({
         <Crosshair className="w-5 h-5" />
       </button>
 
-      {/* 9. Fire Trigger with Drag-to-Aim */}
+      {/* 9. Primary Right Fire Trigger with Drag-to-Aim */}
       <button
         type="button"
         style={makeDraggableStyle('fire')}
@@ -1056,6 +1173,126 @@ export function SurvivalHUD({
         <Crosshair className="w-6 h-6 mb-0.5" />
         <span>DISPARAR</span>
       </button>
+
+      {/* 9B. Secondary Left-Hand Fire Button (CoD Mobile 2nd Trigger!) */}
+      <button
+        type="button"
+        style={makeDraggableStyle('fireLeft')}
+        onPointerDown={(e) => {
+          if (editingLayout) {
+            startControlDrag('fireLeft', e);
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+          fireLeftDragRef.current = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+          controlsRef.current?.setFiring(true);
+        }}
+        onPointerMove={(e) => {
+          if (editingLayout) {
+            moveControlDrag(e);
+            return;
+          }
+          if (fireLeftDragRef.current.id !== e.pointerId) return;
+          const dx = e.clientX - fireLeftDragRef.current.lastX;
+          const dy = e.clientY - fireLeftDragRef.current.lastY;
+          fireLeftDragRef.current.lastX = e.clientX;
+          fireLeftDragRef.current.lastY = e.clientY;
+          controlsRef.current?.applyLookDelta(dx, dy);
+        }}
+        onPointerUp={(e) => {
+          if (editingLayout) {
+            endControlDrag(e);
+            return;
+          }
+          if (fireLeftDragRef.current.id === e.pointerId) {
+            fireLeftDragRef.current.id = null;
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+            controlsRef.current?.setFiring(false);
+          }
+        }}
+        onPointerCancel={(e) => {
+          endControlDrag(e);
+          if (fireLeftDragRef.current.id === e.pointerId) {
+            fireLeftDragRef.current.id = null;
+            controlsRef.current?.setFiring(false);
+          }
+        }}
+        className={`pointer-events-auto touch-none w-[64px] h-[64px] rounded-full bg-amber-500/90 active:bg-amber-400 border-2 border-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.4)] flex flex-col items-center justify-center text-slate-950 font-display font-bold text-[9px] cursor-pointer select-none ${editHighlightClass('fireLeft')}`}
+      >
+        <Crosshair className="w-5 h-5 mb-0.5" />
+        <span>FUEGO</span>
+      </button>
+
+      {/* 9C. Tactical Cover Button (Behind Parapets & Walls) */}
+      <button
+        type="button"
+        style={makeDraggableStyle('cover')}
+        onPointerDown={(e) => {
+          if (editingLayout) {
+            startControlDrag('cover', e);
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          controlsRef.current?.toggleCover();
+        }}
+        onPointerMove={moveControlDrag}
+        onPointerUp={endControlDrag}
+        className={`pointer-events-auto touch-none h-11 px-2.5 rounded-full border text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+          hud.isCovering
+            ? 'bg-emerald-500 text-slate-950 border-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.5)]'
+            : hud.nearCover
+            ? 'bg-cyan-500/85 text-slate-950 border-cyan-200 animate-pulse'
+            : 'bg-[#0a0c10]/85 text-slate-300 border-white/15'
+        } ${editHighlightClass('cover')}`}
+      >
+        <Shield className="w-3.5 h-3.5" />
+        <span>{hud.isCovering ? 'CUBIERTO' : 'CUBRIR'}</span>
+      </button>
+
+      {/* Helicopter Altitude Controls while piloting */}
+      {!editingLayout && hud.inVehicle?.kind === 'heli' && (
+        <div className="pointer-events-auto fixed right-5 top-1/2 -translate-y-1/2 flex flex-col gap-2 z-20">
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              controlsRef.current?.setHeliAltitudeInput(1);
+            }}
+            onPointerUp={() => controlsRef.current?.setHeliAltitudeInput(0)}
+            onPointerCancel={() => controlsRef.current?.setHeliAltitudeInput(0)}
+            className="touch-none h-12 w-12 rounded-xl bg-sky-500/90 text-slate-950 font-bold text-xs flex flex-col items-center justify-center border border-sky-200 shadow-lg cursor-pointer"
+          >
+            <ArrowUp className="w-4 h-4" />
+            <span>SUBIR</span>
+          </button>
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              controlsRef.current?.setHeliAltitudeInput(-1);
+            }}
+            onPointerUp={() => controlsRef.current?.setHeliAltitudeInput(0)}
+            onPointerCancel={() => controlsRef.current?.setHeliAltitudeInput(0)}
+            className="touch-none h-12 w-12 rounded-xl bg-slate-800/90 text-white font-bold text-xs flex flex-col items-center justify-center border border-white/25 shadow-lg cursor-pointer"
+          >
+            <ArrowDown className="w-4 h-4" />
+            <span>BAJAR</span>
+          </button>
+        </div>
+      )}
 
       {/* 10. Frag Grenade */}
       <button
@@ -1117,12 +1354,12 @@ export function SurvivalHUD({
 
       {/* Tactical Supply Shop Modal */}
       {shopOpen && (
-        <div className="pointer-events-auto fixed inset-0 z-30 bg-[#090b0f]/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-xl bg-[#10141d] border border-white/15 p-5 flex flex-col gap-3">
+        <div className="pointer-events-auto fixed inset-0 z-30 bg-[#090b0f]/80 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-md rounded-xl bg-[#10141d] border border-white/15 p-5 flex flex-col gap-2.5 my-auto">
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-xs font-semibold text-amber-400">CAJA DE SUMINISTROS</div>
-                <h3 className="font-display text-lg font-bold text-white">Tienda Táctica de Partida</h3>
+                <h3 className="font-display text-lg font-bold text-white">Tienda Táctica y Equipo</h3>
               </div>
               <span className="font-mono-num font-bold text-amber-400">{hud.matchCredits} CR</span>
             </div>
@@ -1130,7 +1367,7 @@ export function SurvivalHUD({
             <button
               type="button"
               onClick={() => controlsRef.current?.buySupply('medkit')}
-              className="min-h-[44px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-white/12 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
+              className="min-h-[42px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-white/12 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
             >
               <span className="text-white font-semibold">Botiquín de Campaña (+75 Salud)</span>
               <span className="font-mono-num text-amber-400 font-bold">80 CR</span>
@@ -1139,7 +1376,7 @@ export function SurvivalHUD({
             <button
               type="button"
               onClick={() => controlsRef.current?.buySupply('armor')}
-              className="min-h-[44px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-white/12 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
+              className="min-h-[42px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-white/12 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
             >
               <span className="text-white font-semibold flex items-center gap-1.5">
                 <Shield className="w-3.5 h-3.5 text-sky-400" />
@@ -1150,17 +1387,44 @@ export function SurvivalHUD({
 
             <button
               type="button"
-              onClick={() => controlsRef.current?.buySupply('ammo')}
-              className="min-h-[44px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-white/12 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
+              onClick={() => controlsRef.current?.buySupply('vest')}
+              className="min-h-[42px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-sky-500/35 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
             >
-              <span className="text-white font-semibold">Caja de Munición (Recarga Instantánea)</span>
+              <span className="text-sky-200 font-semibold">Chaleco Táctico Nv.{Math.min(3, hud.vestLevel + 1)} (+Máx Blindaje)</span>
+              <span className="font-mono-num text-amber-400 font-bold">140 CR</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => controlsRef.current?.buySupply('helmet')}
+              className="min-h-[42px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-amber-500/35 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
+            >
+              <span className="text-amber-200 font-semibold">Casco Balístico Nv.{Math.min(3, hud.helmetLevel + 1)} (Protege Cabeza)</span>
+              <span className="font-mono-num text-amber-400 font-bold">110 CR</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => controlsRef.current?.buySupply('pack')}
+              className="min-h-[42px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-emerald-500/35 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
+            >
+              <span className="text-emerald-200 font-semibold">Mochila Táctica Nv.{Math.min(3, hud.packLevel + 1)} (+Capacidad Balas)</span>
+              <span className="font-mono-num text-amber-400 font-bold">120 CR</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => controlsRef.current?.buySupply('ammo')}
+              className="min-h-[42px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-white/12 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
+            >
+              <span className="text-white font-semibold">Caja de Munición (+Reserva Total)</span>
               <span className="font-mono-num text-amber-400 font-bold">60 CR</span>
             </button>
 
             <button
               type="button"
               onClick={() => controlsRef.current?.buySupply('grenade')}
-              className="min-h-[44px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-white/12 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
+              className="min-h-[42px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-white/12 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
             >
               <span className="text-white font-semibold flex items-center gap-1.5">
                 <Flame className="w-3.5 h-3.5 text-orange-400" />
@@ -1216,6 +1480,30 @@ export function SurvivalHUD({
                   <Sliders className="w-4 h-4" />
                   <span>Personalizar Layout HUD</span>
                 </button>
+
+                <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => controlsRef.current?.cycleWeather()}
+                    className="py-2 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
+                  >
+                    Clima: {weatherLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => controlsRef.current?.cycleTimeOfDay()}
+                    className="py-2 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
+                  >
+                    Hora: {hud.timeLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => controlsRef.current?.toggleMusic()}
+                    className="py-2 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-semibold cursor-pointer"
+                  >
+                    Música: {hud.musicEnabled ? 'ON' : 'OFF'}
+                  </button>
+                </div>
               </>
             )}
 

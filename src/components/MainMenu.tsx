@@ -179,7 +179,7 @@ export function MainMenu({
               className="w-full min-h-[42px] rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-sm font-semibold text-white flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <Crosshair className="w-4 h-4 text-amber-400" />
-              <span>Personalizar 10 armas y miras</span>
+              <span>Personalizar 15 armas y miras</span>
             </button>
           </div>
         </section>
