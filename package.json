@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
+    "lan": "node hotspot-server.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",

@@ -11,11 +11,14 @@ import {
   Radio,
   RefreshCw,
   RotateCw,
+  Search,
   Shield,
   Target,
   Users,
   Volume2,
   VolumeX,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { computeWeaponStats, WEAPONS } from '../data/weapons';
 import {
@@ -31,11 +34,15 @@ import { createProceduralTextures } from '../engine/proceduralTextures';
 import { buildWeapon3D, BuiltWeapon } from '../engine/weaponBuilder';
 import { PlayerProgress, WeaponId } from '../types/game';
 import {
+  checkServerHealth,
   fetchPublicRooms,
   MultiplayerClient,
   NetPlayer,
   PublicRoomSummary,
+  resolveHttpUrl,
+  scanHotspotServers,
   ServerEvent,
+  ServerHealthStatus,
 } from '../utils/multiplayerClient';
 import { getShortWeaponName } from './MissionHUD';
 
@@ -43,6 +50,7 @@ interface ARCameraModeProps {
   progress: PlayerProgress;
   muted: boolean;
   onToggleMute: () => void;
+  onUpdateProgress?: (next: PlayerProgress) => void;
   onSaveRewards: (creditsEarned: number, xpEarned: number) => void;
   onExit: () => void;
 }
@@ -95,6 +103,7 @@ export function ARCameraMode({
   progress,
   muted,
   onToggleMute,
+  onUpdateProgress,
   onSaveRewards,
   onExit,
 }: ARCameraModeProps) {
@@ -163,6 +172,9 @@ export function ARCameraMode({
   const [pvpRoomInput, setPvpRoomInput] = useState('');
   const [pvpRoomCode, setPvpRoomCode] = useState<string | null>(null);
   const [pvpStatus, setPvpStatus] = useState<'idle' | 'connecting' | 'connected' | 'error'>('idle');
+  const [arServerUrl, setArServerUrl] = useState(progress.serverUrl || '');
+  const [arServerHealth, setArServerHealth] = useState<ServerHealthStatus | null>(null);
+  const [scanningArHotspot, setScanningArHotspot] = useState(false);
   const [pvpError, setPvpError] = useState<string | null>(null);
   const [publicArRooms, setPublicArRooms] = useState<PublicRoomSummary[]>([]);
   const [practiceBotOn, setPracticeBotOn] = useState(true);
@@ -308,6 +320,7 @@ export function ARCameraMode({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
+    renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -993,6 +1006,8 @@ export function ARCameraMode({
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      if (e.target !== container && e.target !== renderer.domElement) return;
+      if (dragPointerId !== null) return;
       dragPointerId = e.pointerId;
       dragLastX = e.clientX;
       dragLastY = e.clientY;
@@ -1009,6 +1024,7 @@ export function ARCameraMode({
     container.addEventListener('pointerdown', onPointerDown);
     container.addEventListener('pointermove', onPointerMove);
     container.addEventListener('pointerup', onPointerUp);
+    container.addEventListener('pointercancel', onPointerUp);
 
     const onResize = () => {
       if (!container) return;
@@ -1398,16 +1414,36 @@ export function ARCameraMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const refreshArRooms = useCallback(() => {
-    fetchPublicRooms(progress.serverUrl).then((list) => {
-      setPublicArRooms(list.filter((r) => r.mode === 'ar_duel'));
-    });
-  }, [progress.serverUrl]);
+  const refreshArRooms = useCallback(
+    (overrideUrl?: string) => {
+      const target = overrideUrl !== undefined ? overrideUrl : arServerUrl || progress.serverUrl;
+      Promise.all([checkServerHealth(target, 2000), fetchPublicRooms(target)]).then(([health, list]) => {
+        setArServerHealth(health);
+        setPublicArRooms(list.filter((r) => r.mode === 'ar_duel'));
+      });
+    },
+    [arServerUrl, progress.serverUrl]
+  );
+
+  const handleScanArHotspot = async () => {
+    setScanningArHotspot(true);
+    setPvpError(null);
+    const found = await scanHotspotServers(arServerUrl || progress.serverUrl);
+    setScanningArHotspot(false);
+    if (found) {
+      setArServerUrl(found.url);
+      setArServerHealth(found);
+      onUpdateProgress?.({ ...progress, serverUrl: found.url });
+      refreshArRooms(found.url);
+    } else {
+      setPvpError('No se halló servidor local en el Hotspot (puerto 3000).');
+    }
+  };
 
   useEffect(() => {
     if (subMode === 'friend_pvp' && !pvpRoomCode) {
       refreshArRooms();
-      const timer = window.setInterval(refreshArRooms, 4000);
+      const timer = window.setInterval(() => refreshArRooms(), 4000);
       return () => window.clearInterval(timer);
     }
   }, [subMode, pvpRoomCode, refreshArRooms]);
@@ -1427,7 +1463,7 @@ export function ARCameraMode({
       } else {
         setPvpStatus((prev) => {
           if (prev === 'connecting') {
-            setPvpError('No se pudo conectar al servidor. Revisa tu conexión o la URL.');
+            setPvpError('No se pudo conectar al servidor. Revisa tu conexión o usa Hotspot LAN.');
             return 'error';
           }
           return prev;
@@ -1470,7 +1506,7 @@ export function ARCameraMode({
       }
     });
 
-    client.connect(progress.serverUrl, {
+    client.connect(arServerUrl || progress.serverUrl, {
       mode: 'ar_duel',
       roomCode: code,
       createNew,
@@ -1569,7 +1605,7 @@ export function ARCameraMode({
       )}
 
       {/* Compact Mobile-First HUD */}
-      <div className="relative z-10 h-full flex flex-col justify-between p-2.5 sm:p-4 pointer-events-none">
+      <div className="relative z-10 h-full flex flex-col justify-between safe-area-hud sm:p-4 pointer-events-none">
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <div className="pointer-events-auto min-w-[135px] sm:min-w-[175px] rounded-lg bg-[#090b0f]/82 border border-white/15 px-2.5 py-1.5">
@@ -1857,6 +1893,30 @@ export function ARCameraMode({
                 Duelo con Amigos en Cámara RA / VR 360°
               </div>
 
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-900/90 border border-white/10 px-2.5 py-1.5 text-[10px]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {arServerHealth?.ok ? (
+                    <Wifi className="w-3 h-3 text-emerald-400 shrink-0" />
+                  ) : (
+                    <WifiOff className="w-3 h-3 text-red-400 shrink-0" />
+                  )}
+                  <span className="truncate text-slate-300 font-mono-num">
+                    {arServerHealth?.ok
+                      ? `${arServerHealth.lan ? 'Hotspot LAN' : 'Nube'} · ${arServerHealth.latencyMs}ms`
+                      : `Sin red (${resolveHttpUrl(arServerUrl || progress.serverUrl)})`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={scanningArHotspot}
+                  onClick={handleScanArHotspot}
+                  className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <Search className={`w-2.5 h-2.5 ${scanningArHotspot ? 'animate-spin' : ''}`} />
+                  <span>{scanningArHotspot ? 'Buscando...' : 'Hotspot LAN'}</span>
+                </button>
+              </div>
+
               {pvpError && (
                 <div className="rounded-lg bg-red-500/15 border border-red-500/40 px-2.5 py-1.5 text-[11px] text-red-200 text-center">
                   {pvpError}
@@ -1909,7 +1969,7 @@ export function ARCameraMode({
                     <span>SALAS RA ACTIVAS ({publicArRooms.length})</span>
                     <button
                       type="button"
-                      onClick={refreshArRooms}
+                      onClick={() => refreshArRooms()}
                       className="text-sky-400 hover:underline cursor-pointer"
                     >
                       Actualizar
@@ -1985,7 +2045,12 @@ export function ARCameraMode({
                 className="relative w-20 h-20 rounded-full bg-[#0a0c10]/70 border-2 border-white/20 flex items-center justify-center touch-none shrink-0"
                 onPointerDown={(e) => {
                   e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // ignore
+                  }
                   const rect = e.currentTarget.getBoundingClientRect();
                   stickPointerRef.current = {
                     id: e.pointerId,
@@ -2008,14 +2073,21 @@ export function ARCameraMode({
                 onPointerUp={(e) => {
                   if (stickPointerRef.current.id === e.pointerId) {
                     stickPointerRef.current.id = null;
+                    try {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    } catch {
+                      // ignore
+                    }
                     setStickOffset({ x: 0, y: 0 });
                     setMoveStickRef.current?.(0, 0);
                   }
                 }}
-                onPointerCancel={() => {
-                  stickPointerRef.current.id = null;
-                  setStickOffset({ x: 0, y: 0 });
-                  setMoveStickRef.current?.(0, 0);
+                onPointerCancel={(e) => {
+                  if (stickPointerRef.current.id === e.pointerId) {
+                    stickPointerRef.current.id = null;
+                    setStickOffset({ x: 0, y: 0 });
+                    setMoveStickRef.current?.(0, 0);
+                  }
                 }}
               >
                 <div
@@ -2028,8 +2100,12 @@ export function ARCameraMode({
             <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => swapActionRef.current?.('primary')}
-              className={`px-2 py-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                swapActionRef.current?.('primary');
+              }}
+              className={`touch-none px-2 py-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
                 activeSlot === 'primary'
                   ? 'bg-amber-500 text-slate-950 border-amber-300'
                   : 'bg-[#090b0f]/85 text-slate-200 border-white/15'
@@ -2039,8 +2115,12 @@ export function ARCameraMode({
             </button>
             <button
               type="button"
-              onClick={() => swapActionRef.current?.('secondary')}
-              className={`px-2 py-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                swapActionRef.current?.('secondary');
+              }}
+              className={`touch-none px-2 py-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
                 activeSlot === 'secondary'
                   ? 'bg-amber-500 text-slate-950 border-amber-300'
                   : 'bg-[#090b0f]/85 text-slate-200 border-white/15'
@@ -2050,8 +2130,12 @@ export function ARCameraMode({
             </button>
             <button
               type="button"
-              onClick={() => swapActionRef.current?.('rpg')}
-              className={`px-2 py-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                swapActionRef.current?.('rpg');
+              }}
+              className={`touch-none px-2 py-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
                 activeSlot === 'rpg'
                   ? 'bg-red-500 text-white border-red-300'
                   : 'bg-[#090b0f]/85 text-red-300 border-red-500/35'
@@ -2083,16 +2167,24 @@ export function ARCameraMode({
             <div className="flex flex-col gap-1.5">
               <button
                 type="button"
-                onClick={() => reloadActionRef.current?.()}
-                className="h-10 w-10 sm:w-auto sm:px-3 rounded-lg bg-[#090b0f]/85 border border-white/15 text-xs font-semibold text-white flex items-center justify-center gap-1 cursor-pointer"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  reloadActionRef.current?.();
+                }}
+                className="touch-none h-10 w-10 sm:w-auto sm:px-3 rounded-lg bg-[#090b0f]/85 border border-white/15 text-xs font-semibold text-white flex items-center justify-center gap-1 cursor-pointer"
               >
                 <RotateCw className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Recargar</span>
               </button>
               <button
                 type="button"
-                onClick={() => setIsAds((v) => !v)}
-                className={`h-10 w-10 sm:w-auto sm:px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer ${
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setIsAds((v) => !v);
+                }}
+                className={`touch-none h-10 w-10 sm:w-auto sm:px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer ${
                   isAds
                     ? 'bg-sky-500 text-slate-950 border-sky-300'
                     : 'bg-[#090b0f]/85 text-white border-white/15'
@@ -2108,7 +2200,12 @@ export function ARCameraMode({
               type="button"
               onPointerDown={(e) => {
                 e.stopPropagation();
-                e.currentTarget.setPointerCapture(e.pointerId);
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
                 fireDragRef.current = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY };
                 setFiringActionRef.current?.(true);
               }}
@@ -2123,12 +2220,19 @@ export function ARCameraMode({
               onPointerUp={(e) => {
                 if (fireDragRef.current.id === e.pointerId) {
                   fireDragRef.current.id = null;
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // ignore
+                  }
                   setFiringActionRef.current?.(false);
                 }
               }}
-              onPointerCancel={() => {
-                fireDragRef.current.id = null;
-                setFiringActionRef.current?.(false);
+              onPointerCancel={(e) => {
+                if (fireDragRef.current.id === e.pointerId) {
+                  fireDragRef.current.id = null;
+                  setFiringActionRef.current?.(false);
+                }
               }}
               className="w-[78px] h-[78px] sm:w-[88px] sm:h-[88px] rounded-full bg-red-600/92 active:bg-red-500 border-2 border-red-300 shadow-[0_0_24px_rgba(239,68,68,0.45)] flex flex-col items-center justify-center text-white font-display font-bold text-[11px] cursor-pointer touch-none"
             >

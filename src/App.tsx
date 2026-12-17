@@ -11,6 +11,7 @@ import { MISSIONS } from './data/missions';
 import { WEAPONS } from './data/weapons';
 import { audioSynth } from './engine/audioSynth';
 import { ArenaMode, HudSnapshot, MissionDef, PlayerProgress, WeaponId } from './types/game';
+import { enterImmersiveFullscreen } from './utils/fullscreen';
 import { applyMissionRewards, applySurvivalRewards, loadProgress, saveProgress } from './utils/storage';
 
 type ScreenState =
@@ -99,6 +100,7 @@ export default function App() {
   }, []);
 
   const handleStartMission = useCallback((mission: MissionDef) => {
+    enterImmersiveFullscreen();
     setPaused(false);
     setFloatingDamages([]);
     setHud({
@@ -214,7 +216,10 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onOpenArmory={() => setArmoryOpen(true)}
           onOpenRpgHub={(m) => setRpgHubMode(m || 'pvp')}
-          onOpenArCamera={() => setScreen({ view: 'ar', runKey: Date.now() })}
+          onOpenArCamera={() => {
+            enterImmersiveFullscreen();
+            setScreen({ view: 'ar', runKey: Date.now() });
+          }}
           onStartMission={handleStartMission}
         />
       )}
@@ -242,6 +247,7 @@ export default function App() {
           progress={progress}
           muted={muted}
           onToggleMute={handleToggleMute}
+          onUpdateProgress={handleUpdateProgress}
           onSaveRewards={handleArRewards}
           onExit={() => setScreen({ view: 'menu' })}
         />
@@ -437,6 +443,7 @@ export default function App() {
           initialArenaMode={rpgHubMode}
           onUpdateProgress={handleUpdateProgress}
           onStartOfflineArena={(mode) => {
+            enterImmersiveFullscreen();
             setRpgHubMode(null);
             setScreen({
               view: 'survival',
@@ -449,6 +456,7 @@ export default function App() {
             });
           }}
           onStartOnlineArena={(mode, roomCode, createNew, quickMatch = false) => {
+            enterImmersiveFullscreen();
             setRpgHubMode(null);
             setScreen({
               view: 'survival',

@@ -1,8 +1,9 @@
-import { Camera, Crosshair, Play, ShieldCheck, Skull, Star, Users, Volume2, VolumeX, Wrench } from 'lucide-react';
+import { Camera, Crosshair, Maximize2, Minimize2, Play, ShieldCheck, Skull, Star, Users, Volume2, VolumeX, Wrench } from 'lucide-react';
 import { MISSIONS } from '../data/missions';
 import { RPG_CLASSES } from '../data/rpg';
 import { WEAPONS } from '../data/weapons';
 import { MissionDef, PlayerProgress } from '../types/game';
+import { useFullscreenState } from '../utils/fullscreen';
 import { xpRequiredForLevel } from '../utils/storage';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -28,9 +29,10 @@ export function MainMenu({
   const nextXp = xpRequiredForLevel(progress.level);
   const xpPct = Math.min(100, Math.round((progress.xp / nextXp) * 100));
   const rpgClass = RPG_CLASSES[progress.rpgClass];
+  const { isFullscreen, supported: fsSupported, toggleFullscreen } = useFullscreenState();
 
   return (
-    <div className="h-full w-full bg-[#090b0f] text-slate-100 flex flex-col overflow-y-auto">
+    <div className="h-full w-full bg-[#090b0f] text-slate-100 flex flex-col overflow-y-auto safe-area-inset">
       {/* Top Bar */}
       <header className="flex items-center justify-between gap-4 px-5 sm:px-6 py-4 border-b border-white/10 shrink-0">
         <div className="font-display text-xl font-bold tracking-wider text-white whitespace-nowrap shrink-0">
@@ -53,6 +55,19 @@ export function MainMenu({
 
         <div className="flex items-center gap-2 shrink-0">
           <PWAInstallButton />
+
+          {fsSupported && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+              title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+              className="h-10 px-3 flex items-center justify-center gap-1.5 rounded-lg bg-[#121620] border border-white/12 text-slate-200 hover:bg-slate-800 text-xs font-semibold cursor-pointer"
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4 text-amber-400" /> : <Maximize2 className="w-4 h-4 text-amber-400" />}
+              <span className="hidden sm:inline">{isFullscreen ? 'Ventana' : 'Pantalla Completa'}</span>
+            </button>
+          )}
 
           <button
             type="button"

@@ -6,6 +6,21 @@ Videojuego 3D desarrollado con React, TypeScript, Vite y Three.js.
 **Estudio / marca:** CodeMaster  
 **Paquete Android:** `com.codemaster.sectorcero`
 
+## Jugar en Local por Hotspot / Red Privada (Sin Internet)
+
+El repositorio incluye **`hotspot-server.mjs`**, un servidor HTTP + WebSocket completo con **0 dependencias** (`node_modules` no es necesario) para jugar con amigos conectados a tu **Zona Wi-Fi / Hotspot** sin gastar datos ni tener internet:
+
+1. Enciende el **Hotspot (Zona Wi-Fi)** en tu teléfono y conecta a tus amigos a esa red privada.
+2. En el teléfono anfitrión (usando **Termux**: `pkg install nodejs`) o en una PC conectada al mismo Hotspot, descarga el repo y ejecuta:
+   ```bash
+   node hotspot-server.mjs
+   ```
+   *(Opcional: `npm run lan`)*
+3. Al iniciar, imprimirá en pantalla las direcciones IP locales listas para usar (por ejemplo `http://192.168.43.1:3000`).
+4. Abre **Sector Cero** en los teléfonos:
+   - En el teléfono anfitrión toca **Multijugador → Configurar IP / Red → Este Teléfono (Termux)**.
+   - En los teléfonos de tus amigos toca **Multijugador → Buscar en Hotspot (Sin Red)** (o selecciona `Hotspot Android` / `192.168.43.1:3000`).
+
 ## Servidor Multijugador Online desde GitHub
 
 GitHub aloja el código y genera el APK mediante Actions, pero no ejecuta servidores WebSocket 24/7 directamente. Para tener tu servidor multijugador (`server.ts`, HTTP + WebSocket `/ws`) encendido en línea desde tu repositorio de GitHub:
@@ -14,7 +29,7 @@ GitHub aloja el código y genera el APK mediante Actions, pero no ejecuta servid
 1. Sube este proyecto a tu repositorio en GitHub.
 2. En [Render](https://render.com) elige **New → Blueprint** (o **Web Service**) y conecta tu repo de GitHub.
 3. Render detectará `render.yaml` automáticamente (compila con `npm run build` e inicia `server.ts` en producción con `/api/health`).
-4. Copia la URL pública que te dé Render (ejemplo: `https://tu-servidor.onrender.com`) y pégala en el juego dentro de **Multijugador / Sala Online → Servidor** si quieres usar tu servidor propio.
+4. Copia la URL pública que te dé Render (ejemplo: `https://tu-servidor.onrender.com`) y pégala en el juego dentro de **Multijugador / Sala Online → Configurar IP / Red** si quieres usar tu servidor propio.
 
 ### Opción B: Railway / Fly.io / Cloud Run (con `Dockerfile`)
 - Conecta tu repositorio de GitHub en Railway, Koyeb o Fly.io; el archivo `Dockerfile` (Node 22) compila el cliente y levanta Express + WebSockets en el puerto `3000` (`PORT`).

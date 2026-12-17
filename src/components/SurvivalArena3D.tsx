@@ -305,6 +305,7 @@ export function SurvivalArena3D({
     const renderer = createStudioRenderer(isSoftwareGl);
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = !isSoftwareGl && !isCoarse;
+    renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -1528,10 +1529,15 @@ export function SurvivalArena3D({
         isAds = !isAds;
         return;
       }
+      if (lookPointerId !== null) return;
       lookPointerId = e.pointerId;
       lookLastX = e.clientX;
       lookLastY = e.clientY;
-      renderer.domElement.setPointerCapture(e.pointerId);
+      try {
+        renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore capture errors on synthetic/rapid touch
+      }
     };
     const onPointerMove = (e: PointerEvent) => {
       if (document.pointerLockElement === renderer.domElement) {
@@ -1547,7 +1553,14 @@ export function SurvivalArena3D({
       if (document.pointerLockElement === renderer.domElement && e.button === 0) {
         isFiring = false;
       }
-      if (lookPointerId === e.pointerId) lookPointerId = null;
+      if (lookPointerId === e.pointerId) {
+        lookPointerId = null;
+        try {
+          renderer.domElement.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
     };
 
     window.addEventListener('keydown', onKeyDown);

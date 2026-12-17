@@ -134,17 +134,46 @@ export type ServerEvent =
   | { type: 'pong'; ts: number }
   | { type: 'error'; message: string };
 
-const DEFAULT_PUBLIC_CLOUD_SERVER =
+export const DEFAULT_PUBLIC_CLOUD_SERVER =
   'https://ais-pre-7gxzmygq4zjp5hmjsxq7es-800205625901.us-west2.run.app';
+
+export const HOTSPOT_PRESETS = [
+  { label: 'Hotspot Android', url: 'http://192.168.43.1:3000' },
+  { label: 'Este Teléfono (Termux)', url: 'http://127.0.0.1:3000' },
+  { label: 'Hotspot iPhone', url: 'http://172.20.10.1:3000' },
+  { label: 'Hotspot PC', url: 'http://192.168.137.1:3000' },
+] as const;
+
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h.endsWith('.local')) {
+    return true;
+  }
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return true;
+  return false;
+}
 
 export function resolveHttpUrl(customServerUrl?: string): string {
   const raw = (customServerUrl || '').trim();
   if (raw) {
     try {
-      const normalized = raw.startsWith('http') || raw.startsWith('ws') ? raw : `https://${raw}`;
+      const hasScheme = /^(https?|wss?):\/\//i.test(raw);
+      const hostProbe = raw.replace(/^(https?|wss?):\/\//i, '').split('/')[0].split(':')[0];
+      const isLan = isPrivateOrLocalHostname(hostProbe);
+      const normalized = hasScheme ? raw : `${isLan ? 'http://' : 'https://'}${raw}`;
       const u = new URL(normalized);
-      const httpProto = u.protocol === 'wss:' || u.protocol === 'https:' ? 'https:' : 'http:';
-      return `${httpProto}//${u.host}`;
+      const httpProto =
+        isLan && !/^https:/i.test(raw)
+          ? 'http:'
+          : u.protocol === 'wss:' || u.protocol === 'https:'
+          ? 'https:'
+          : 'http:';
+      const needsDefaultPort = isLan && !u.port && /^\d{1,3}(\.\d{1,3}){3}$/.test(u.hostname);
+      const portPart = u.port ? `:${u.port}` : needsDefaultPort ? ':3000' : '';
+      return `${httpProto}//${u.hostname}${portPart}`;
     } catch {
       // Fallback below
     }
@@ -169,13 +198,86 @@ export function resolveWsUrl(customServerUrl?: string): string {
   return `${wsProto}//${u.host}/ws`;
 }
 
+export interface ServerHealthStatus {
+  ok: boolean;
+  url: string;
+  latencyMs: number;
+  rooms: number;
+  lan: boolean;
+}
+
+export async function checkServerHealth(
+  customServerUrl?: string,
+  timeoutMs = 2200
+): Promise<ServerHealthStatus> {
+  const base = resolveHttpUrl(customServerUrl);
+  const started = performance.now();
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/api/health`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return { ok: false, url: base, latencyMs: 0, rooms: 0, lan: false };
+    }
+    const data = (await res.json()) as { ok?: boolean; rooms?: number; lan?: boolean };
+    return {
+      ok: Boolean(data.ok),
+      url: base,
+      latencyMs: Math.max(1, Math.round(performance.now() - started)),
+      rooms: typeof data.rooms === 'number' ? data.rooms : 0,
+      lan: Boolean(data.lan) || isPrivateOrLocalHostname(new URL(base).hostname),
+    };
+  } catch {
+    return { ok: false, url: base, latencyMs: 0, rooms: 0, lan: false };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export async function scanHotspotServers(extraUrl?: string): Promise<ServerHealthStatus | null> {
+  const candidates = new Set<string>([
+    'http://192.168.43.1:3000',
+    'http://127.0.0.1:3000',
+    'http://172.20.10.1:3000',
+    'http://192.168.137.1:3000',
+    'http://192.168.42.129:3000',
+    'http://192.168.1.1:3000',
+    'http://192.168.0.1:3000',
+  ]);
+  if (extraUrl && extraUrl.trim()) {
+    candidates.add(resolveHttpUrl(extraUrl));
+  }
+  if (typeof window !== 'undefined' && window.location.host && window.location.hostname !== 'localhost') {
+    candidates.add(`${window.location.protocol}//${window.location.host}`);
+  }
+
+  const checks = Array.from(candidates).map((url) => checkServerHealth(url, 1500));
+  const results = await Promise.all(checks);
+  const alive = results.filter((r) => r.ok);
+  if (alive.length === 0) return null;
+  alive.sort((a, b) => a.latencyMs - b.latencyMs);
+  return alive[0];
+}
+
 export async function fetchPublicRooms(customServerUrl?: string): Promise<PublicRoomSummary[]> {
   try {
     const base = resolveHttpUrl(customServerUrl);
-    const res = await fetch(`${base}/api/rooms`, { cache: 'no-store' });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { rooms?: PublicRoomSummary[] };
-    return Array.isArray(data.rooms) ? data.rooms : [];
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    try {
+      const res = await fetch(`${base}/api/rooms`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as { rooms?: PublicRoomSummary[] };
+      return Array.isArray(data.rooms) ? data.rooms : [];
+    } finally {
+      window.clearTimeout(timer);
+    }
   } catch {
     return [];
   }
@@ -225,7 +327,18 @@ export class MultiplayerClient {
     }
   ) {
     const url = resolveWsUrl(customServerUrl);
-    const socket = new WebSocket(url);
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(url);
+    } catch {
+      this.listeners.forEach((fn) =>
+        fn({
+          type: 'error',
+          message: `Dirección inválida (${url}). Usa una IP local como 192.168.43.1:3000.`,
+        })
+      );
+      return;
+    }
     this.ws = socket;
 
     socket.onopen = () => {
@@ -254,7 +367,7 @@ export class MultiplayerClient {
         this.listeners.forEach((fn) =>
           fn({
             type: 'error',
-            message: 'Reconectando al servidor online...',
+            message: 'Conectando al servidor...',
           })
         );
       }
@@ -272,7 +385,14 @@ export class MultiplayerClient {
           if (!this.manualClose) {
             this.openSocket(customServerUrl, joinPayload);
           }
-        }, 1400 * this.reconnectAttempts);
+        }, 1200 * this.reconnectAttempts);
+      } else if (!this.manualClose && this.reconnectAttempts >= 3) {
+        this.listeners.forEach((fn) =>
+          fn({
+            type: 'error',
+            message: `Sin conexión a ${url}. Verifica Hotspot o IP del servidor.`,
+          })
+        );
       }
     };
   }

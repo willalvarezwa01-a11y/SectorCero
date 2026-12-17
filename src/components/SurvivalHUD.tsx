@@ -258,7 +258,7 @@ export function SurvivalHUD({
   const spreadPx = Math.max(3, Math.min(26, hud.crosshairSpread));
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between select-none">
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between select-none touch-none">
       {/* Damage Red Vignette or Storm Vignette */}
       {(hud.damageFlash > 0.01 || hud.outsideZone) && (
         <div
@@ -320,7 +320,7 @@ export function SurvivalHUD({
         ))}
 
       {/* Top HUD Bar */}
-      <div className="flex items-start justify-between gap-2 p-2.5 sm:p-4">
+      <div className="flex items-start justify-between gap-2 safe-area-hud sm:p-4">
         {/* Top Left: Compact Radar Minimap + Vitals */}
         <div className="pointer-events-auto flex items-start gap-2">
           {/* Circular CoD-style Tactical Radar */}
@@ -731,7 +731,12 @@ export function SurvivalHUD({
             return;
           }
           e.stopPropagation();
-          e.currentTarget.setPointerCapture(e.pointerId);
+          e.preventDefault();
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
           const rect = e.currentTarget.getBoundingClientRect();
           stickPointerRef.current = {
             id: e.pointerId,
@@ -762,15 +767,22 @@ export function SurvivalHUD({
           }
           if (stickPointerRef.current.id === e.pointerId) {
             stickPointerRef.current.id = null;
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
             setStickOffset({ x: 0, y: 0 });
             controlsRef.current?.setMoveStick(0, 0);
           }
         }}
         onPointerCancel={(e) => {
           endControlDrag(e);
-          stickPointerRef.current.id = null;
-          setStickOffset({ x: 0, y: 0 });
-          controlsRef.current?.setMoveStick(0, 0);
+          if (stickPointerRef.current.id === e.pointerId) {
+            stickPointerRef.current.id = null;
+            setStickOffset({ x: 0, y: 0 });
+            controlsRef.current?.setMoveStick(0, 0);
+          }
         }}
       >
         <div className="relative w-28 h-28 rounded-full bg-[#0a0c10]/70 border-2 border-white/20 flex items-center justify-center">
@@ -786,10 +798,17 @@ export function SurvivalHUD({
       <button
         type="button"
         style={makeDraggableStyle('sprint')}
-        onPointerDown={(e) => startControlDrag('sprint', e)}
+        onPointerDown={(e) => {
+          if (editingLayout) {
+            startControlDrag('sprint', e);
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          controlsRef.current?.setSprint(!hud.isSprinting);
+        }}
         onPointerMove={moveControlDrag}
         onPointerUp={endControlDrag}
-        onClick={() => !editingLayout && controlsRef.current?.setSprint(!hud.isSprinting)}
         className={`pointer-events-auto touch-none h-11 px-3 rounded-lg border text-xs font-bold flex items-center gap-1 cursor-pointer ${
           hud.isSprinting
             ? 'bg-amber-500 text-slate-950 border-amber-300'
@@ -804,10 +823,17 @@ export function SurvivalHUD({
       <button
         type="button"
         style={makeDraggableStyle('skill')}
-        onPointerDown={(e) => startControlDrag('skill', e)}
+        onPointerDown={(e) => {
+          if (editingLayout) {
+            startControlDrag('skill', e);
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          if (skillReady) controlsRef.current?.triggerSkill();
+        }}
         onPointerMove={moveControlDrag}
         onPointerUp={endControlDrag}
-        onClick={() => !editingLayout && skillReady && controlsRef.current?.triggerSkill()}
         className={`pointer-events-auto touch-none h-11 px-3 rounded-lg border text-xs font-bold flex items-center gap-1 cursor-pointer ${
           skillReady
             ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-300'
@@ -835,8 +861,13 @@ export function SurvivalHUD({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => !editingLayout && controlsRef.current?.switchSlot('primary')}
-            className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+            onPointerDown={(e) => {
+              if (editingLayout) return;
+              e.stopPropagation();
+              e.preventDefault();
+              controlsRef.current?.switchSlot('primary');
+            }}
+            className={`touch-none px-2 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
               hud.activeSlot === 'primary'
                 ? 'bg-amber-500 text-slate-950 border-amber-300'
                 : 'bg-[#0a0c10]/85 text-slate-300 border-white/15'
@@ -846,8 +877,13 @@ export function SurvivalHUD({
           </button>
           <button
             type="button"
-            onClick={() => !editingLayout && controlsRef.current?.switchSlot('secondary')}
-            className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+            onPointerDown={(e) => {
+              if (editingLayout) return;
+              e.stopPropagation();
+              e.preventDefault();
+              controlsRef.current?.switchSlot('secondary');
+            }}
+            className={`touch-none px-2 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
               hud.activeSlot === 'secondary'
                 ? 'bg-amber-500 text-slate-950 border-amber-300'
                 : 'bg-[#0a0c10]/85 text-slate-300 border-white/15'
@@ -857,8 +893,13 @@ export function SurvivalHUD({
           </button>
           <button
             type="button"
-            onClick={() => !editingLayout && controlsRef.current?.switchSlot('rpg')}
-            className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+            onPointerDown={(e) => {
+              if (editingLayout) return;
+              e.stopPropagation();
+              e.preventDefault();
+              controlsRef.current?.switchSlot('rpg');
+            }}
+            className={`touch-none px-2 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
               hud.activeSlot === 'rpg'
                 ? 'bg-red-500 text-white border-red-300'
                 : 'bg-[#0a0c10]/85 text-red-300 border-red-500/35'
@@ -873,10 +914,17 @@ export function SurvivalHUD({
       <button
         type="button"
         style={makeDraggableStyle('reload')}
-        onPointerDown={(e) => startControlDrag('reload', e)}
+        onPointerDown={(e) => {
+          if (editingLayout) {
+            startControlDrag('reload', e);
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          controlsRef.current?.triggerReload();
+        }}
         onPointerMove={moveControlDrag}
         onPointerUp={endControlDrag}
-        onClick={() => !editingLayout && controlsRef.current?.triggerReload()}
         className={`pointer-events-auto touch-none h-11 w-11 rounded-full bg-[#0a0c10]/85 border border-white/20 text-white flex items-center justify-center cursor-pointer ${editHighlightClass('reload')}`}
       >
         <RotateCw className="w-4 h-4" />
@@ -886,10 +934,17 @@ export function SurvivalHUD({
       <button
         type="button"
         style={makeDraggableStyle('crouch')}
-        onPointerDown={(e) => startControlDrag('crouch', e)}
+        onPointerDown={(e) => {
+          if (editingLayout) {
+            startControlDrag('crouch', e);
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          controlsRef.current?.toggleCrouch();
+        }}
         onPointerMove={moveControlDrag}
         onPointerUp={endControlDrag}
-        onClick={() => !editingLayout && controlsRef.current?.toggleCrouch()}
         className={`pointer-events-auto touch-none h-11 w-11 rounded-full border flex items-center justify-center cursor-pointer ${
           hud.isCrouching
             ? 'bg-sky-500 text-slate-950 border-sky-300'
@@ -903,10 +958,17 @@ export function SurvivalHUD({
       <button
         type="button"
         style={makeDraggableStyle('jump')}
-        onPointerDown={(e) => startControlDrag('jump', e)}
+        onPointerDown={(e) => {
+          if (editingLayout) {
+            startControlDrag('jump', e);
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          controlsRef.current?.triggerJump();
+        }}
         onPointerMove={moveControlDrag}
         onPointerUp={endControlDrag}
-        onClick={() => !editingLayout && controlsRef.current?.triggerJump()}
         className={`pointer-events-auto touch-none h-11 w-11 rounded-full bg-[#0a0c10]/85 border border-white/20 text-white flex items-center justify-center cursor-pointer ${editHighlightClass('jump')}`}
       >
         <ArrowUp className="w-4 h-4" />
@@ -916,10 +978,17 @@ export function SurvivalHUD({
       <button
         type="button"
         style={makeDraggableStyle('ads')}
-        onPointerDown={(e) => startControlDrag('ads', e)}
+        onPointerDown={(e) => {
+          if (editingLayout) {
+            startControlDrag('ads', e);
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          controlsRef.current?.toggleAds();
+        }}
         onPointerMove={moveControlDrag}
         onPointerUp={endControlDrag}
-        onClick={() => !editingLayout && controlsRef.current?.toggleAds()}
         className={`pointer-events-auto touch-none h-12 w-12 rounded-full border flex items-center justify-center cursor-pointer ${
           hud.isAds
             ? 'bg-sky-500 text-slate-950 border-sky-300'
@@ -939,7 +1008,12 @@ export function SurvivalHUD({
             return;
           }
           e.stopPropagation();
-          e.currentTarget.setPointerCapture(e.pointerId);
+          e.preventDefault();
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
           fireDragRef.current = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY };
           controlsRef.current?.setFiring(true);
         }}
@@ -962,13 +1036,20 @@ export function SurvivalHUD({
           }
           if (fireDragRef.current.id === e.pointerId) {
             fireDragRef.current.id = null;
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
             controlsRef.current?.setFiring(false);
           }
         }}
         onPointerCancel={(e) => {
           endControlDrag(e);
-          fireDragRef.current.id = null;
-          controlsRef.current?.setFiring(false);
+          if (fireDragRef.current.id === e.pointerId) {
+            fireDragRef.current.id = null;
+            controlsRef.current?.setFiring(false);
+          }
         }}
         className={`pointer-events-auto touch-none w-[82px] h-[82px] rounded-full bg-red-600/92 active:bg-red-500 border-2 border-red-300/85 shadow-[0_0_24px_rgba(239,68,68,0.45)] flex flex-col items-center justify-center text-white font-display font-bold text-[11px] cursor-pointer select-none ${editHighlightClass('fire')}`}
       >
@@ -980,10 +1061,17 @@ export function SurvivalHUD({
       <button
         type="button"
         style={makeDraggableStyle('grenade')}
-        onPointerDown={(e) => startControlDrag('grenade', e)}
+        onPointerDown={(e) => {
+          if (editingLayout) {
+            startControlDrag('grenade', e);
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          controlsRef.current?.throwGrenade();
+        }}
         onPointerMove={moveControlDrag}
         onPointerUp={endControlDrag}
-        onClick={() => !editingLayout && controlsRef.current?.throwGrenade()}
         className={`pointer-events-auto touch-none h-11 px-2.5 rounded-full border text-xs font-bold flex items-center gap-1 cursor-pointer ${
           hud.grenadeCount > 0
             ? 'bg-orange-500/90 hover:bg-orange-400 text-slate-950 border-orange-200'
@@ -998,10 +1086,17 @@ export function SurvivalHUD({
       <button
         type="button"
         style={makeDraggableStyle('streak')}
-        onPointerDown={(e) => startControlDrag('streak', e)}
+        onPointerDown={(e) => {
+          if (editingLayout) {
+            startControlDrag('streak', e);
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          controlsRef.current?.triggerStreak();
+        }}
         onPointerMove={moveControlDrag}
         onPointerUp={endControlDrag}
-        onClick={() => !editingLayout && controlsRef.current?.triggerStreak()}
         className={`pointer-events-auto touch-none h-10 px-3 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
           hud.airstrikeReady
             ? 'bg-red-600 hover:bg-red-500 text-white border-red-300 shadow-[0_0_16px_rgba(239,68,68,0.5)]'

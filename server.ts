@@ -2,6 +2,7 @@ import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 
@@ -713,6 +714,14 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Sector Cero server running on http://0.0.0.0:${PORT}`);
+    const ifaces = os.networkInterfaces();
+    for (const [iface, entries] of Object.entries(ifaces)) {
+      for (const entry of entries || []) {
+        if (entry.family === 'IPv4' && !entry.internal) {
+          console.log(`  LAN / Hotspot [${iface}]: http://${entry.address}:${PORT}`);
+        }
+      }
+    }
   });
 }
 

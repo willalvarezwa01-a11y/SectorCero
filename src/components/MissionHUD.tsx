@@ -35,7 +35,7 @@ export function MissionHUD({
   const armorPct = Math.max(0, Math.min(100, (hud.armor / hud.maxArmor) * 100));
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between select-none touch-none">
       {/* Red damage edge vignette */}
       {hud.damageFlash > 0.01 && (
         <div
@@ -60,7 +60,7 @@ export function MissionHUD({
       )}
 
       {/* Top HUD Bar */}
-      <div className="flex items-start justify-between gap-4 p-3 sm:p-5">
+      <div className="flex items-start justify-between gap-4 safe-area-hud sm:p-5">
         {/* Top-Left: Vitals */}
         <div className="pointer-events-auto min-w-[180px] sm:min-w-[230px] rounded-lg bg-[#0a0c10]/85 border border-white/12 px-3.5 py-2.5">
           <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
@@ -293,7 +293,12 @@ export function MissionHUD({
             type="button"
             onPointerDown={(e) => {
               e.stopPropagation();
-              e.currentTarget.setPointerCapture(e.pointerId);
+              e.preventDefault();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
               engineRef.current?.toggleCover(false);
               engineRef.current?.setFiring(true);
             }}
@@ -316,8 +321,12 @@ export function MissionHUD({
 
           <button
             type="button"
-            onClick={() => engineRef.current?.toggleCover()}
-            className={`min-h-[46px] px-4 py-2 rounded-lg border font-semibold text-sm flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              engineRef.current?.toggleCover();
+            }}
+            className={`touch-none min-h-[46px] px-4 py-2 rounded-lg border font-semibold text-sm flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               hud.isCovering
                 ? 'bg-sky-500 text-slate-950 border-sky-300'
                 : 'bg-[#0a0c10]/85 text-slate-100 border-white/15 hover:bg-slate-800'
@@ -330,8 +339,12 @@ export function MissionHUD({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => engineRef.current?.switchWeaponSlot('primary')}
-              className={`min-h-[42px] px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                engineRef.current?.switchWeaponSlot('primary');
+              }}
+              className={`touch-none min-h-[42px] px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 hud.activeSlot === 'primary'
                   ? 'bg-amber-500 text-slate-950 border-amber-300 font-bold'
                   : 'bg-[#0a0c10]/85 text-slate-300 border-white/12 hover:bg-slate-800'
@@ -341,8 +354,12 @@ export function MissionHUD({
             </button>
             <button
               type="button"
-              onClick={() => engineRef.current?.switchWeaponSlot('secondary')}
-              className={`min-h-[42px] px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                engineRef.current?.switchWeaponSlot('secondary');
+              }}
+              className={`touch-none min-h-[42px] px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 hud.activeSlot === 'secondary'
                   ? 'bg-amber-500 text-slate-950 border-amber-300 font-bold'
                   : 'bg-[#0a0c10]/85 text-slate-300 border-white/12 hover:bg-slate-800'
@@ -370,8 +387,12 @@ export function MissionHUD({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => engineRef.current?.triggerReload()}
-                className="min-h-[46px] px-3.5 py-2 rounded-lg bg-[#0a0c10]/85 border border-white/15 text-slate-100 hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  engineRef.current?.triggerReload();
+                }}
+                className="touch-none min-h-[46px] px-3.5 py-2 rounded-lg bg-[#0a0c10]/85 border border-white/15 text-slate-100 hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RotateCw className="w-4 h-4" />
                 <span>Recargar</span>
@@ -379,8 +400,12 @@ export function MissionHUD({
 
               <button
                 type="button"
-                onClick={() => engineRef.current?.toggleAds()}
-                className={`min-h-[46px] px-3.5 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  engineRef.current?.toggleAds();
+                }}
+                className={`touch-none min-h-[46px] px-3.5 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   hud.isAds
                     ? 'bg-amber-500 text-slate-950 border-amber-300'
                     : 'bg-[#0a0c10]/85 text-slate-100 border-white/15 hover:bg-slate-800'
@@ -397,7 +422,12 @@ export function MissionHUD({
             type="button"
             onPointerDown={(e) => {
               e.stopPropagation();
-              e.currentTarget.setPointerCapture(e.pointerId);
+              e.preventDefault();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
               fireDragRef.current = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
               engineRef.current?.toggleCover(false);
               engineRef.current?.setFiring(true);
