@@ -163,6 +163,8 @@ export type HudControlId =
   | 'crouch'
   | 'sprint'
   | 'skill'
+  | 'grenade'
+  | 'streak'
   | 'weapons';
 
 export interface HudControlPlacement {

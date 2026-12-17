@@ -3,6 +3,13 @@ import * as THREE from 'three';
 import { computeEffectiveRpgTotals, RPG_CLASSES } from '../data/rpg';
 import { computeWeaponStats, WEAPONS } from '../data/weapons';
 import { audioSynth } from '../engine/audioSynth';
+import {
+  animateEnemyDeath,
+  applyWeaponViewmodelMotion,
+  DeathStyle,
+  DebrisSystem,
+  resetEnemyRigPose,
+} from '../engine/combatFx';
 import { buildEnemy3D, BuiltEnemy } from '../engine/enemyBuilder';
 import { ArenaCollider, buildSurvivalArenaScene } from '../engine/levelBuilder';
 import { createProceduralTextures } from '../engine/proceduralTextures';
@@ -17,6 +24,10 @@ import {
   SurvivalHUD,
   SurvivalHudState,
 } from './SurvivalHUD';
+
+const _vTmp1 = new THREE.Vector3();
+const _vTmp2 = new THREE.Vector3();
+const _vTmp3 = new THREE.Vector3();
 
 interface SurvivalArena3DProps {
   progress: PlayerProgress;
@@ -52,6 +63,20 @@ interface ArenaBotEntity {
   muzzleFlashTimer: number;
   respawnTimer: number;
   isPvpBot: boolean;
+  aiState: 'advance' | 'flank' | 'strafe' | 'cover' | 'reloading';
+  flankSign: 1 | -1;
+  strafeDir: 1 | -1;
+  strafeTimer: number;
+  ammoInMag: number;
+  reloadTimer: number;
+  grenadeCooldown: number;
+  coverX: number | null;
+  coverZ: number | null;
+  deathTimer: number;
+  deathMaxTime: number;
+  deathStyle: DeathStyle;
+  deathDirX: number;
+  deathDirZ: number;
 }
 
 interface RemotePlayerEntity {
@@ -62,6 +87,8 @@ interface RemotePlayerEntity {
   targetYaw: number;
   walkPhase: number;
   hitFlash: number;
+  deathTimer: number;
+  deathStyle: DeathStyle;
 }
 
 interface SupplyPickup {
@@ -87,6 +114,24 @@ interface RocketProjectile {
   life: number;
 }
 
+interface FragProjectile {
+  mesh: THREE.Mesh;
+  velocity: THREE.Vector3;
+  fuse: number;
+  damage: number;
+  blastRadius: number;
+  fromEnemy: boolean;
+}
+
+interface AirstrikeShell {
+  x: number;
+  z: number;
+  delay: number;
+  y: number;
+  mesh: THREE.Mesh;
+  fromLocal: boolean;
+}
+
 interface ExplosionVfx {
   mesh: THREE.Mesh;
   light: THREE.PointLight;
@@ -94,14 +139,14 @@ interface ExplosionVfx {
 }
 
 const ARENA_SPAWN_RING: [number, number][] = [
-  [-26, -58],
-  [48, -54],
-  [-62, -4],
-  [62, -4],
-  [-42, 46],
-  [48, 48],
-  [0, -64],
-  [0, 62],
+  [-42, -88],
+  [64, -84],
+  [-88, -10],
+  [88, 10],
+  [-62, 74],
+  [66, 76],
+  [0, -90],
+  [0, 88],
 ];
 
 const PVP_BOT_NAMES = [
@@ -119,15 +164,19 @@ const SUPPLY_SPOTS: { kind: SupplyPickup['kind']; x: number; z: number }[] = [
   { kind: 'medkit', x: -16, z: -10 },
   { kind: 'armor', x: 16, z: -10 },
   { kind: 'ammo', x: 0, z: 0 },
-  { kind: 'medkit', x: 24, z: 22 },
-  { kind: 'armor', x: -24, z: 22 },
-  { kind: 'ammo', x: 0, z: -38 },
-  { kind: 'medkit', x: 46, z: -10 },
-  { kind: 'armor', x: -46, z: 0 },
-  { kind: 'ammo', x: 38, z: -42 },
-  { kind: 'medkit', x: -42, z: -42 },
-  { kind: 'armor', x: 38, z: 42 },
-  { kind: 'ammo', x: -12, z: 46 },
+  { kind: 'medkit', x: 26, z: 24 },
+  { kind: 'armor', x: -26, z: 24 },
+  { kind: 'ammo', x: 0, z: -42 },
+  { kind: 'medkit', x: 54, z: -10 },
+  { kind: 'armor', x: -54, z: 0 },
+  { kind: 'ammo', x: 46, z: -56 },
+  { kind: 'medkit', x: -52, z: -56 },
+  { kind: 'armor', x: 46, z: 54 },
+  { kind: 'ammo', x: -16, z: 58 },
+  { kind: 'medkit', x: 76, z: 18 },
+  { kind: 'armor', x: -78, z: -18 },
+  { kind: 'ammo', x: -22, z: 0 },
+  { kind: 'medkit', x: 0, z: -68 },
 ];
 
 function resolveCylinderColliders(
@@ -135,12 +184,15 @@ function resolveCylinderColliders(
   nz: number,
   radius: number,
   colliders: ArenaCollider[],
-  bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+  baseY = 0
 ): { x: number; z: number } {
   let x = Math.max(bounds.minX + radius, Math.min(bounds.maxX - radius, nx));
   let z = Math.max(bounds.minZ + radius, Math.min(bounds.maxZ - radius, nz));
 
   for (const c of colliders) {
+    if (c.active === false) continue;
+    if (c.height <= baseY + 0.35) continue;
     const closestX = Math.max(c.minX, Math.min(c.maxX, x));
     const closestZ = Math.max(c.minZ, Math.min(c.maxZ, z));
     const dx = x - closestX;
@@ -226,7 +278,7 @@ export function SurvivalArena3D({
     connected: false,
     connectedPlayers: [],
     projectedEntities: [],
-    zoneRadius: 74,
+    zoneRadius: 102,
     zonePhase: 1,
     outsideZone: false,
     winnerName: null,
@@ -235,6 +287,13 @@ export function SurvivalArena3D({
     playerZ: 16,
     playerYaw: 0,
     radarBlips: [],
+    grenadeCount: 2,
+    streakKills: 0,
+    uavActiveLeft: 0,
+    airstrikeReady: false,
+    crosshairSpread: 9,
+    damageAngleDeg: null,
+    medalBanner: null,
   });
 
   useEffect(() => {
@@ -254,12 +313,13 @@ export function SurvivalArena3D({
       72,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.08,
-      540
+      680
     );
     scene.add(camera);
 
     const textures = createProceduralTextures();
     const arena = buildSurvivalArenaScene(scene, textures, !isSoftwareGl && !isCoarse);
+    const debrisSystem = new DebrisSystem();
 
     // Battle Royale Shrinking Storm Barrier Visual
     const zoneWallGeo = new THREE.CylinderGeometry(1, 1, 22, 48, 1, true);
@@ -378,6 +438,7 @@ export function SurvivalArena3D({
         ? ([0, 16] as [number, number])
         : ARENA_SPAWN_RING[Math.floor(Math.random() * ARENA_SPAWN_RING.length)];
     const playerPos = new THREE.Vector3(initialSpawn[0], 1.68, initialSpawn[1]);
+    let floorY = arena.getFloorHeightAt(playerPos.x, playerPos.z);
     let eyeHeightCurrent = 1.68;
     let jumpHeightOffset = 0;
     let velocityY = 0;
@@ -386,10 +447,13 @@ export function SurvivalArena3D({
     let recoilPitch = 0;
     let recoilYaw = 0;
     let weaponKickZ = 0;
+    let boltKick = 0;
+    let inspectTimer = 0;
     let walkPhase = 0;
     let slideTimer = 0;
     let slideDirX = 0;
     let slideDirZ = 0;
+    let movingNow = false;
 
     let hp = rpgTotals.maxHp;
     let armor = rpgTotals.maxArmor;
@@ -406,22 +470,33 @@ export function SurvivalArena3D({
     let skillCooldownLeft = 0;
     let skillActiveLeft = 0;
     let damageFlash = 0;
+    let damageAngleDeg: number | null = null;
     let hitMarkerType: 'none' | 'normal' | 'headshot' | 'kill' = 'none';
     let hitMarkerTimer = 0;
     let targetLocked = false;
     let muzzleFlashTimer = 0;
     let alertMessage: string | null = initialBanner;
     let alertTimer = 3.0;
+    let medalBanner: string | null = null;
+    let medalTimer = 0;
+    let grenadeCount = 2;
+    let streakKills = 0;
+    let comboKills = 0;
+    let comboTimer = 0;
+    let uavActiveLeft = 0;
+    let airstrikeReady = false;
+    let crosshairSpread = 9;
     let rewardsBankedCredits = 0;
     let rewardsBankedXp = 0;
     let offlineRespawnTimer = 0;
+    let jumpPadCooldown = 0;
 
     let round = 1;
     let waveStatus: 'combat' | 'intermission' | 'gameover' = 'combat';
     let offlineIntermissionTimer = 0;
-    let zoneRadius = 74;
+    let zoneRadius = 102;
     let zonePhase = 1;
-    let offlineZoneShrinkTimer = 18;
+    let offlineZoneShrinkTimer = 20;
     let offlineStormTick = 0;
     let winnerName: string | null = null;
     const killFeed: string[] = [];
@@ -431,12 +506,19 @@ export function SurvivalArena3D({
       if (killFeed.length > 4) killFeed.length = 4;
     };
 
+    const showMedal = (title: string) => {
+      medalBanner = title;
+      medalTimer = 2.4;
+    };
+
     const bots = new Map<string, ArenaBotEntity>();
     const remotePlayers = new Map<string, RemotePlayerEntity>();
     const playersRosterMap = new Map<string, NetPlayer>();
     const shootableTargetMeshes: THREE.Object3D[] = [];
     const tracers: TracerBeam[] = [];
     const rockets: RocketProjectile[] = [];
+    const frags: FragProjectile[] = [];
+    const airstrikes: AirstrikeShell[] = [];
     const explosions: ExplosionVfx[] = [];
 
     const tracerGeo = new THREE.CylinderGeometry(0.014, 0.014, 1, 6);
@@ -448,6 +530,17 @@ export function SurvivalArena3D({
       color: 0x3f4d36,
       emissive: 0xd97706,
       emissiveIntensity: 0.7,
+    });
+    const fragGeo = new THREE.SphereGeometry(0.11, 10, 10);
+    const fragFriendlyMat = new THREE.MeshStandardMaterial({
+      color: 0x365314,
+      emissive: 0xf97316,
+      emissiveIntensity: 0.7,
+    });
+    const fragEnemyMat = new THREE.MeshStandardMaterial({
+      color: 0x7f1d1d,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.0,
     });
     const blastGeo = new THREE.SphereGeometry(1, 16, 12);
 
@@ -521,6 +614,20 @@ export function SurvivalArena3D({
         muzzleFlashTimer: 0,
         respawnTimer: 0,
         isPvpBot,
+        aiState: 'advance',
+        flankSign: Math.random() < 0.5 ? 1 : -1,
+        strafeDir: Math.random() < 0.5 ? 1 : -1,
+        strafeTimer: 1.4 + Math.random() * 1.4,
+        ammoInMag: role === 'heavy' || role.startsWith('boss_') ? 40 : 18,
+        reloadTimer: 0,
+        grenadeCooldown: 6 + Math.random() * 6,
+        coverX: null,
+        coverZ: null,
+        deathTimer: 0,
+        deathMaxTime: 2.2,
+        deathStyle: 'backward',
+        deathDirX: 0,
+        deathDirZ: 1,
       });
     };
 
@@ -645,6 +752,8 @@ export function SurvivalArena3D({
         targetYaw: p.yaw,
         walkPhase: 0,
         hitFlash: 0,
+        deathTimer: 0,
+        deathStyle: 'backward',
       };
     };
 
@@ -663,6 +772,7 @@ export function SurvivalArena3D({
             if (wasDead && p.alive) {
               playerPos.set(p.x, 1.68, p.z);
               yaw = p.yaw;
+              streakKills = 0;
               alertMessage = '¡REAPARICIÓN EN COMBATE!';
               alertTimer = 2.0;
             }
@@ -681,10 +791,19 @@ export function SurvivalArena3D({
         seen.add(p.id);
         const existing = remotePlayers.get(p.id);
         if (existing) {
+          const wasAlive = existing.data.alive;
           existing.data = p;
           existing.targetPos.set(p.x, 0, p.z);
           existing.targetYaw = p.yaw;
-          existing.built.root.visible = p.alive;
+          if (wasAlive && !p.alive) {
+            existing.deathTimer = 2.2;
+            existing.deathStyle = 'backward';
+            existing.built.root.visible = true;
+          } else if (!wasAlive && p.alive) {
+            existing.deathTimer = 0;
+            resetEnemyRigPose(existing.built);
+            existing.built.root.visible = true;
+          }
         } else {
           remotePlayers.set(p.id, createRemoteEntity(p));
         }
@@ -814,15 +933,23 @@ export function SurvivalArena3D({
             existingRoster.alive = evt.alive;
             existingRoster.weaponId = evt.weaponId;
           }
-          const rp = remotePlayers.get(evt.playerId);
+            const rp = remotePlayers.get(evt.playerId);
           if (rp) {
+            const wasAlive = rp.data.alive;
             rp.targetPos.set(evt.x, 0, evt.z);
             rp.targetYaw = evt.yaw;
             rp.data.crouching = evt.crouching;
             rp.data.hp = evt.hp;
             rp.data.armor = evt.armor;
             rp.data.alive = evt.alive;
-            rp.built.root.visible = evt.alive;
+            if (wasAlive && !evt.alive) {
+              rp.deathTimer = 2.2;
+              rp.deathStyle = 'backward';
+            } else if (!wasAlive && evt.alive) {
+              rp.deathTimer = 0;
+              resetEnemyRigPose(rp.built);
+              rp.built.root.visible = true;
+            }
           }
         } else if (evt.type === 'ar_damage_event') {
           syncRemotePlayers(evt.players);
@@ -832,7 +959,13 @@ export function SurvivalArena3D({
           if (evt.targetId === myPlayerId) {
             damageFlash = 0.92;
             audioSynth.playPlayerHit();
+            const att = playersRosterMap.get(evt.attackerId);
+            if (att) {
+              const angToAtt = Math.atan2(att.x - playerPos.x, att.z - playerPos.z);
+              damageAngleDeg = THREE.MathUtils.radToDeg(yaw - angToAtt + Math.PI);
+            }
             if (evt.eliminated) {
+              streakKills = 0;
               pushKillFeed(`${evt.attackerName} → Tú`);
               alertMessage =
                 arenaMode === 'battle_royale'
@@ -852,7 +985,10 @@ export function SurvivalArena3D({
               onSaveRewardsRef.current(round, 35, 45);
               hitMarkerType = 'kill';
               hitMarkerTimer = 0.2;
+              streakKills += 1;
+              if (streakKills >= 5) airstrikeReady = true;
               audioSynth.playHitConfirm(true, true);
+              showMedal(evt.isHeadshot ? 'TIRO A LA CABEZA' : `BAJA: ${evt.targetName}`);
               alertMessage = `¡BAJA CONFIRMADA: ${evt.targetName}!`;
               alertTimer = 2.0;
             }
@@ -861,13 +997,23 @@ export function SurvivalArena3D({
           const ent = bots.get(evt.enemyId);
           if (ent) {
             ent.hp = evt.hp;
-            ent.alive = evt.alive;
             ent.hitFlash = 0.14;
-            if (!evt.alive) {
-              ent.built.root.visible = false;
+            if (!evt.alive && ent.alive) {
+              ent.alive = false;
+              ent.deathTimer = 2.1;
+              ent.deathMaxTime = 2.1;
+              ent.deathStyle = 'backward';
               rebuildShootableTargets();
             }
           }
+        } else if (evt.type === 'prop_damaged') {
+          damageDestructible(evt.propId, evt.damage, undefined, false, evt.destroyed);
+        } else if (evt.type === 'frag_throw' && evt.origin && evt.vel) {
+          spawnFrag(new THREE.Vector3(...evt.origin), new THREE.Vector3(...evt.vel), false);
+        } else if (evt.type === 'airstrike_call') {
+          spawnAirstrikeBarrage(evt.targetX, evt.targetZ, evt.playerId === myPlayerId);
+          alertMessage = `¡${evt.playerName} SOLICITÓ ATAQUE AÉREO!`;
+          alertTimer = 2.5;
         } else if (evt.type === 'remote_shot' && evt.origin && evt.target) {
           const o = new THREE.Vector3(...evt.origin);
           const t = new THREE.Vector3(...evt.target);
@@ -904,18 +1050,119 @@ export function SurvivalArena3D({
       }
     }
 
-    const applyBotDamage = (bot: ArenaBotEntity, dmg: number, isHead: boolean) => {
+    const damageDestructible = (
+      propId: string,
+      dmg: number,
+      hitPoint?: THREE.Vector3,
+      syncOnline = true,
+      forceDestroy = false
+    ) => {
+      const prop = arena.destructibles.get(propId);
+      if (!prop || prop.destroyed) return;
+      prop.hp = forceDestroy ? 0 : Math.max(0, prop.hp - dmg);
+      if (hitPoint) {
+        debrisSystem.spawn(scene, hitPoint, prop.kind, 4);
+      }
+      const ratio = Math.max(0.28, prop.hp / Math.max(1, prop.maxHp));
+      prop.materials.forEach((m, idx) => {
+        m.color.setHex(prop.baseColors[idx]).multiplyScalar(0.35 + ratio * 0.65);
+      });
+      if (prop.hp <= 0) {
+        prop.destroyed = true;
+        prop.mesh.visible = false;
+        if (prop.colliderIndex !== undefined && arena.colliders[prop.colliderIndex]) {
+          arena.colliders[prop.colliderIndex].active = false;
+        }
+        debrisSystem.spawn(scene, prop.center, prop.kind, 18);
+        audioSynth.playDestruction(prop.kind);
+        score += 25;
+        if (prop.explosive) {
+          spawnExplosion(prop.center, prop.explosionRadius || 7.2, prop.explosionDamage || 120);
+          showMedal('VEHÍCULO DESTRUIDO');
+        }
+      }
+      if (syncOnline && mpClient) {
+        mpClient.send({
+          type: 'prop_damaged',
+          propId,
+          damage: dmg,
+          destroyed: prop.destroyed,
+        });
+      }
+    };
+
+    const detonateArenaBarrel = (barrelId: string) => {
+      const b = arena.barrels.get(barrelId);
+      if (!b || b.exploded) return;
+      b.exploded = true;
+      b.mesh.visible = false;
+      debrisSystem.spawn(scene, b.position, 'metal', 14);
+      spawnExplosion(b.position, 7.2, 135);
+      showMedal('DETONACIÓN TÁCTICA');
+    };
+
+    const applyBotDamage = (
+      bot: ArenaBotEntity,
+      dmg: number,
+      isHead: boolean,
+      isExplosion = false
+    ) => {
       if (!bot.alive) return;
       bot.hitFlash = 0.14;
       hitMarkerTimer = 0.15;
+      // Alert hurt bot into flanking/cover immediately
+      if (bot.hp - dmg > 0 && Math.random() < 0.55) {
+        bot.aiState = 'cover';
+        bot.crouching = true;
+      }
+
+      const startBotDeath = () => {
+        bot.alive = false;
+        bot.deathTimer = 2.25;
+        bot.deathMaxTime = 2.25;
+        bot.deathStyle = isExplosion
+          ? 'explosion'
+          : isHead
+          ? 'headshot_spin'
+          : Math.random() < 0.65
+          ? 'backward'
+          : 'forward';
+        const kbLen = Math.hypot(bot.x - playerPos.x, bot.z - playerPos.z) || 1;
+        bot.deathDirX = (bot.x - playerPos.x) / kbLen;
+        bot.deathDirZ = (bot.z - playerPos.z) / kbLen;
+        if (bot.isPvpBot && arenaMode === 'pvp') {
+          bot.respawnTimer = 4.2;
+        }
+        rebuildShootableTargets();
+      };
+
+      const recordLocalKill = () => {
+        kills += 1;
+        streakKills += 1;
+        comboKills = comboTimer > 0 ? comboKills + 1 : 1;
+        comboTimer = 4.5;
+        if (streakKills === 3) {
+          showMedal('RACHA x3 — UAV LISTO [X]');
+        } else if (streakKills >= 5) {
+          airstrikeReady = true;
+          showMedal('RACHA x5 — ATAQUE AÉREO [X]');
+        } else if (comboKills === 2) {
+          showMedal('DOBLE BAJA');
+        } else if (comboKills >= 3) {
+          showMedal(`¡RACHA x${comboKills} IMPARABLE!`);
+        } else if (isHead) {
+          showMedal('TIRO A LA CABEZA');
+        } else if (isExplosion) {
+          showMedal('BAJA EXPLOSIVA');
+        }
+      };
 
       if (mpClient && arenaMode === 'survival') {
         bot.hp = Math.max(0, bot.hp - dmg);
         mpClient.send({ type: 'enemy_hit', enemyId: bot.id, damage: dmg });
         if (bot.hp <= 0) {
-          bot.alive = false;
-          bot.built.root.visible = false;
-          kills += 1;
+          startBotDeath();
+          recordLocalKill();
           score += bot.role.startsWith('boss_') ? 1500 : 120;
           matchCredits += bot.role.startsWith('boss_') ? 220 : 28;
           rewardsBankedCredits += bot.role.startsWith('boss_') ? 120 : 14;
@@ -923,7 +1170,6 @@ export function SurvivalArena3D({
           hitMarkerType = 'kill';
           audioSynth.playHitConfirm(true, true);
           pushKillFeed(`Tú → ${bot.name}`);
-          rebuildShootableTargets();
         } else {
           hitMarkerType = isHead ? 'headshot' : 'normal';
           audioSynth.playHitConfirm(isHead, false);
@@ -931,15 +1177,8 @@ export function SurvivalArena3D({
       } else {
         bot.hp = Math.max(0, bot.hp - dmg);
         if (bot.hp <= 0) {
-          bot.alive = false;
-          if (arenaMode === 'pvp') {
-            bot.built.root.visible = false;
-            bot.respawnTimer = 3.2;
-          } else {
-            scene.remove(bot.built.root);
-            bot.built.dispose();
-          }
-          kills += 1;
+          startBotDeath();
+          recordLocalKill();
           const pts = bot.role.startsWith('boss_') ? 1500 : bot.isPvpBot ? 250 : 120;
           score += pts;
           matchCredits += bot.role.startsWith('boss_') ? 220 : 45;
@@ -948,7 +1187,6 @@ export function SurvivalArena3D({
           hitMarkerType = 'kill';
           audioSynth.playHitConfirm(true, true);
           pushKillFeed(`Tú → ${bot.name}`);
-          rebuildShootableTargets();
         } else {
           hitMarkerType = isHead ? 'headshot' : 'normal';
           audioSynth.playHitConfirm(isHead, false);
@@ -973,18 +1211,34 @@ export function SurvivalArena3D({
 
       for (const bot of bots.values()) {
         if (!bot.alive) continue;
-        const pos = new THREE.Vector3(bot.x, 1.0, bot.z);
-        const d = pos.distanceTo(center);
+        _vTmp1.set(bot.x, 1.0, bot.z);
+        const d = _vTmp1.distanceTo(center);
         if (d <= radius) {
           const finalDmg = Math.round(damage * Math.max(0.45, 1 - d / radius));
-          applyBotDamage(bot, finalDmg, false);
+          applyBotDamage(bot, finalDmg, false, true);
+        }
+      }
+
+      // Splash damage to nearby destructible props & chain-react nearby barrels!
+      for (const [pid, prop] of arena.destructibles.entries()) {
+        if (prop.destroyed) continue;
+        const d = prop.center.distanceTo(center);
+        if (d <= radius) {
+          damageDestructible(pid, Math.round(damage * Math.max(0.4, 1 - d / radius)), prop.center, true);
+        }
+      }
+      for (const [bid, b] of arena.barrels.entries()) {
+        if (b.exploded) continue;
+        if (b.position.distanceTo(center) <= radius * 0.85) {
+          detonateArenaBarrel(bid);
         }
       }
 
       if (mpClient && isPvpLike) {
         for (const rp of remotePlayers.values()) {
           if (!rp.data.alive) continue;
-          const d = rp.built.root.position.clone().setY(1.0).distanceTo(center);
+          _vTmp1.copy(rp.built.root.position).setY(1.0);
+          const d = _vTmp1.distanceTo(center);
           if (d <= radius) {
             const finalDmg = Math.round(damage * Math.max(0.45, 1 - d / radius));
             mpClient.send({
@@ -996,6 +1250,39 @@ export function SurvivalArena3D({
             });
           }
         }
+      }
+    };
+
+    const spawnFrag = (origin: THREE.Vector3, velocity: THREE.Vector3, fromEnemy: boolean) => {
+      const mesh = new THREE.Mesh(fragGeo, fromEnemy ? fragEnemyMat : fragFriendlyMat);
+      mesh.position.copy(origin);
+      scene.add(mesh);
+      frags.push({
+        mesh,
+        velocity: velocity.clone(),
+        fuse: fromEnemy ? 1.85 : 1.55,
+        damage: fromEnemy ? 42 : 145,
+        blastRadius: fromEnemy ? 5.2 : 6.8,
+        fromEnemy,
+      });
+    };
+
+    const spawnAirstrikeBarrage = (tx: number, tz: number, fromLocal: boolean) => {
+      for (let i = 0; i < 5; i++) {
+        const sx = tx + (Math.random() - 0.5) * 11;
+        const sz = tz + (Math.random() - 0.5) * 11;
+        const mesh = new THREE.Mesh(rocketGeo, rocketMat);
+        mesh.position.set(sx, 36, sz);
+        mesh.rotation.x = Math.PI / 2;
+        scene.add(mesh);
+        airstrikes.push({
+          x: sx,
+          z: sz,
+          delay: i * 0.28,
+          y: 36,
+          mesh,
+          fromLocal,
+        });
       }
     };
 
@@ -1013,7 +1300,9 @@ export function SurvivalArena3D({
       slotAmmo[activeSlot] -= 1;
       fireCooldown = 60 / stats.fireRateRpm;
       muzzleFlashTimer = 0.055;
-      weaponKickZ = 0.05;
+      weaponKickZ = 0.055;
+      boltKick = 1;
+      crosshairSpread = Math.min(24, crosshairSpread + 2.8);
       // Capped vertical recoil so full-auto spray never climbs into the sky
       recoilPitch = Math.min(0.085, recoilPitch + stats.recoilKick * 0.008);
       recoilYaw += (Math.random() - 0.5) * stats.recoilKick * 0.006;
@@ -1039,10 +1328,10 @@ export function SurvivalArena3D({
         scene.add(rocket);
         rockets.push({
           mesh: rocket,
-          velocity: dir.multiplyScalar(36),
+          velocity: dir.multiplyScalar(38),
           damage: Math.round(stats.damage * rpgTotals.explosiveMult),
-          blastRadius: stats.blastRadius || 6.2,
-          life: 3.0,
+          blastRadius: stats.blastRadius || 6.8,
+          life: 3.2,
         });
         if (slotAmmo[activeSlot] === 0) {
           isReloading = true;
@@ -1060,7 +1349,7 @@ export function SurvivalArena3D({
 
       for (let p = 0; p < stats.pellets; p++) {
         // First pellet / single shot stays tightly centered on reticle when ADS
-        const jitterScale = p === 0 && isAds ? 0.35 : 1;
+        const jitterScale = p === 0 && isAds ? 0.3 : 1;
         const sx = (Math.random() - 0.5) * spreadRad * jitterScale;
         const sy = (Math.random() - 0.5) * spreadRad * jitterScale;
         const rayDir = new THREE.Vector3(sx, sy, -1).normalize().applyQuaternion(camera.quaternion);
@@ -1082,9 +1371,15 @@ export function SurvivalArena3D({
 
           const hitRemoteId = hit.object.userData?.remotePlayerId as string | undefined;
           const hitEnemyId = hit.object.userData?.enemyId as string | undefined;
+          const hitBarrelId = hit.object.userData?.barrelId as string | undefined;
+          const hitPropId = hit.object.userData?.propId as string | undefined;
           const isHead = hit.object.userData?.hitbox === 'head';
 
-          if (hitRemoteId && isPvpLike && mpClient) {
+          if (hitBarrelId) {
+            detonateArenaBarrel(hitBarrelId);
+          } else if (hitPropId) {
+            damageDestructible(hitPropId, Math.round(stats.damage * dmgMult), hit.point, true);
+          } else if (hitRemoteId && isPvpLike && mpClient) {
             const rp = remotePlayers.get(hitRemoteId);
             if (rp && rp.data.alive) {
               const finalDmg = Math.round(stats.damage * dmgMult);
@@ -1108,7 +1403,7 @@ export function SurvivalArena3D({
             }
           }
         } else if (p === 0) {
-          spawnTracer(muzzleWorld, camera.position.clone().add(rayDir.multiplyScalar(60)));
+          spawnTracer(muzzleWorld, camera.position.clone().add(rayDir.multiplyScalar(70)));
         }
       }
 
@@ -1151,9 +1446,47 @@ export function SurvivalArena3D({
       }
     };
 
+    const throwFragGrenade = () => {
+      if (grenadeCount <= 0 || hp <= 0 || waveStatus === 'gameover') return;
+      grenadeCount -= 1;
+      const forwardDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      const origin = camera.position.clone().addScaledVector(forwardDir, 0.7);
+      const throwVel = forwardDir.multiplyScalar(21);
+      throwVel.y += 5.2;
+      spawnFrag(origin, throwVel, false);
+      mpClient?.send({
+        type: 'frag_throw',
+        origin: [origin.x, origin.y, origin.z],
+        vel: [throwVel.x, throwVel.y, throwVel.z],
+      });
+      audioSynth.playGrenadeBounce();
+    };
+
+    const triggerScorestreak = () => {
+      if (hp <= 0 || waveStatus === 'gameover') return;
+      if (airstrikeReady) {
+        airstrikeReady = false;
+        streakKills = 0;
+        const aimDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+        raycaster.set(camera.position, aimDir);
+        const hits = raycaster.intersectObjects(arena.shootableWorldMeshes, false);
+        const tx = hits.length > 0 ? hits[0].point.x : playerPos.x - Math.sin(yaw) * 28;
+        const tz = hits.length > 0 ? hits[0].point.z : playerPos.z - Math.cos(yaw) * 28;
+        spawnAirstrikeBarrage(tx, tz, true);
+        mpClient?.send({ type: 'airstrike_call', targetX: tx, targetZ: tz });
+        audioSynth.playKillStreak();
+        showMedal('ATAQUE AÉREO EN CAMINO');
+      } else if (streakKills >= 3) {
+        streakKills = Math.max(0, streakKills - 3);
+        uavActiveLeft = 14;
+        audioSynth.playKillStreak();
+        showMedal('UAV TÁCTICO ACTIVO (14s)');
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       keys.add(e.code);
-      if (e.code === 'KeyR' && !isReloading) {
+      if (e.code === 'KeyR' && !isReloading && slotAmmo[activeSlot] < slotStats[activeSlot].magSize) {
         isReloading = true;
         reloadElapsed = 0;
         audioSynth.playReloadStart();
@@ -1161,6 +1494,18 @@ export function SurvivalArena3D({
         triggerJump();
       } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
         toggleCrouch();
+      } else if (e.code === 'KeyG') {
+        throwFragGrenade();
+      } else if (e.code === 'KeyX') {
+        triggerScorestreak();
+      } else if (e.code === 'KeyI' && !isReloading) {
+        inspectTimer = 1.65;
+      } else if (e.code === 'KeyL') {
+        if (document.pointerLockElement === renderer.domElement) {
+          document.exitPointerLock?.();
+        } else {
+          renderer.domElement.requestPointerLock?.();
+        }
       } else if (e.code === 'Digit1') {
         controlsRef.current?.switchSlot('primary');
       } else if (e.code === 'Digit2') {
@@ -1175,18 +1520,33 @@ export function SurvivalArena3D({
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.target !== renderer.domElement) return;
+      if (document.pointerLockElement === renderer.domElement && e.button === 0) {
+        isFiring = true;
+        return;
+      }
+      if (document.pointerLockElement === renderer.domElement && e.button === 2) {
+        isAds = !isAds;
+        return;
+      }
       lookPointerId = e.pointerId;
       lookLastX = e.clientX;
       lookLastY = e.clientY;
       renderer.domElement.setPointerCapture(e.pointerId);
     };
     const onPointerMove = (e: PointerEvent) => {
+      if (document.pointerLockElement === renderer.domElement) {
+        applyLookDelta(e.movementX, e.movementY);
+        return;
+      }
       if (lookPointerId !== e.pointerId) return;
       applyLookDelta(e.clientX - lookLastX, e.clientY - lookLastY);
       lookLastX = e.clientX;
       lookLastY = e.clientY;
     };
     const onPointerUp = (e: PointerEvent) => {
+      if (document.pointerLockElement === renderer.domElement && e.button === 0) {
+        isFiring = false;
+      }
       if (lookPointerId === e.pointerId) lookPointerId = null;
     };
 
@@ -1222,11 +1582,17 @@ export function SurvivalArena3D({
           audioSynth.playReloadStart();
         }
       },
+      triggerInspect: () => {
+        if (!isReloading) inspectTimer = 1.65;
+      },
+      throwGrenade: throwFragGrenade,
+      triggerStreak: triggerScorestreak,
       switchSlot: (slot) => {
         if (slot === activeSlot) return;
         activeSlot = slot;
         isReloading = false;
         isAds = false;
+        inspectTimer = 0;
         attachWeaponModel(slot);
       },
       triggerSkill: () => {
@@ -1248,9 +1614,10 @@ export function SurvivalArena3D({
         } else if (progress.rpgClass === 'demolicion') {
           slotAmmo.rpg = slotStats.rpg.magSize;
           slotAmmo[activeSlot] = slotStats[activeSlot].magSize;
+          grenadeCount = Math.min(4, grenadeCount + 1);
           isReloading = false;
           skillActiveLeft = 6.0;
-          alertMessage = 'SOBRECARGA HEAT + MUNICIÓN LISTA';
+          alertMessage = 'SOBRECARGA HEAT + GRANADA EXTRA';
           alertTimer = 2.4;
         } else {
           skillActiveLeft = 7.0;
@@ -1283,6 +1650,12 @@ export function SurvivalArena3D({
           audioSynth.playReloadEnd();
           return true;
         }
+        if (item === 'grenade' && matchCredits >= 70) {
+          matchCredits -= 70;
+          grenadeCount = Math.min(4, grenadeCount + 2);
+          audioSynth.playReloadEnd();
+          return true;
+        }
         return false;
       },
       restartMatch: () => {
@@ -1290,18 +1663,23 @@ export function SurvivalArena3D({
         armor = rpgTotals.maxArmor;
         kills = 0;
         score = 0;
+        streakKills = 0;
+        airstrikeReady = false;
+        uavActiveLeft = 0;
+        grenadeCount = 2;
         matchCredits = 180;
         waveStatus = 'combat';
         winnerName = null;
-        zoneRadius = 74;
+        zoneRadius = 102;
         zonePhase = 1;
-        offlineZoneShrinkTimer = 18;
+        offlineZoneShrinkTimer = 20;
         killFeed.length = 0;
         const sp =
           arenaMode === 'survival'
             ? ([0, 16] as [number, number])
             : ARENA_SPAWN_RING[Math.floor(Math.random() * ARENA_SPAWN_RING.length)];
         playerPos.set(sp[0], 1.68, sp[1]);
+        floorY = arena.getFloorHeightAt(sp[0], sp[1]);
         slotAmmo.primary = slotStats.primary.magSize;
         slotAmmo.secondary = slotStats.secondary.magSize;
         slotAmmo.rpg = slotStats.rpg.magSize;
@@ -1345,6 +1723,15 @@ export function SurvivalArena3D({
       elapsed += dt;
 
       arena.update(elapsed);
+      debrisSystem.update(scene, dt);
+      jumpPadCooldown = Math.max(0, jumpPadCooldown - dt);
+      comboTimer = Math.max(0, comboTimer - dt);
+      if (comboTimer <= 0) comboKills = 0;
+      uavActiveLeft = Math.max(0, uavActiveLeft - dt);
+      if (medalTimer > 0) {
+        medalTimer -= dt;
+        if (medalTimer <= 0) medalBanner = null;
+      }
 
       // Update Battle Royale safe zone visual
       if (arenaMode === 'battle_royale') {
@@ -1359,14 +1746,18 @@ export function SurvivalArena3D({
         if (offlineRespawnTimer <= 0) {
           const sp = ARENA_SPAWN_RING[Math.floor(Math.random() * ARENA_SPAWN_RING.length)];
           playerPos.set(sp[0], 1.68, sp[1]);
+          floorY = arena.getFloorHeightAt(sp[0], sp[1]);
           hp = rpgTotals.maxHp;
           armor = rpgTotals.maxArmor;
+          streakKills = 0;
           alertMessage = '¡REAPARICIÓN EN COMBATE!';
           alertTimer = 1.8;
         }
       }
 
-      // Movement + Slide + Jump + Crouch
+      // Movement + Slide + Jump + Elevated Ramps/Platforms + Jump Pads
+      movingNow = false;
+      let sprintingNow = false;
       if (hp > 0 && waveStatus !== 'gameover') {
         let forward = stickMove.y;
         let strafe = stickMove.x;
@@ -1375,25 +1766,28 @@ export function SurvivalArena3D({
         if (keys.has('KeyD') || keys.has('ArrowRight')) strafe += 1;
         if (keys.has('KeyA') || keys.has('ArrowLeft')) strafe -= 1;
 
-        const sprinting = (isSprinting || keys.has('ShiftLeft')) && forward > 0.2 && !isCrouching;
+        sprintingNow = (isSprinting || keys.has('ShiftLeft')) && forward > 0.2 && !isCrouching;
         if (slideTimer > 0) {
           slideTimer -= dt;
+          movingNow = true;
           const res = resolveCylinderColliders(
-            playerPos.x + slideDirX * 11.2 * dt,
-            playerPos.z + slideDirZ * 11.2 * dt,
+            playerPos.x + slideDirX * 11.4 * dt,
+            playerPos.z + slideDirZ * 11.4 * dt,
             0.55,
             arena.colliders,
-            arena.bounds
+            arena.bounds,
+            floorY
           );
           playerPos.x = res.x;
           playerPos.z = res.z;
         } else {
           const mag = Math.hypot(forward, strafe);
           if (mag > 0.05) {
+            movingNow = true;
             const nf = forward / Math.max(1, mag);
             const ns = strafe / Math.max(1, mag);
             const speed =
-              (sprinting ? 8.4 : isCrouching ? 3.8 : 5.6) *
+              (sprintingNow ? 8.6 : isCrouching ? 3.9 : 5.8) *
               rpgTotals.speedMult *
               (isAds ? 0.68 : 1);
             const sinY = Math.sin(yaw);
@@ -1406,13 +1800,14 @@ export function SurvivalArena3D({
               playerPos.z + dz,
               0.55,
               arena.colliders,
-              arena.bounds
+              arena.bounds,
+              floorY
             );
             playerPos.x = resolved.x;
             playerPos.z = resolved.z;
 
-            walkPhase += dt * (sprinting ? 14 : 9.5);
-            stepAccum += dt * (sprinting ? 1.5 : 1.0);
+            walkPhase += dt * (sprintingNow ? 14 : 9.5);
+            stepAccum += dt * (sprintingNow ? 1.5 : 1.0);
             if (stepAccum > 0.42 && jumpHeightOffset < 0.05) {
               stepAccum = 0;
               audioSynth.playFootstep();
@@ -1420,20 +1815,42 @@ export function SurvivalArena3D({
           }
         }
 
-        // Jump physics
-        if (jumpHeightOffset > 0 || velocityY !== 0) {
-          velocityY -= 16 * dt;
+        // Elevated platform & ramp height support
+        const targetGroundY = arena.getFloorHeightAt(playerPos.x, playerPos.z);
+        const totalWorldY = floorY + jumpHeightOffset;
+        if (totalWorldY > targetGroundY || velocityY > 0) {
+          floorY = targetGroundY;
+          jumpHeightOffset = Math.max(0, totalWorldY - floorY);
+          velocityY -= 17.5 * dt;
           jumpHeightOffset += velocityY * dt;
           if (jumpHeightOffset <= 0) {
             jumpHeightOffset = 0;
             velocityY = 0;
+          }
+        } else {
+          floorY = THREE.MathUtils.lerp(floorY, targetGroundY, Math.min(1, dt * 16));
+          jumpHeightOffset = 0;
+        }
+
+        // Kinetic Jump Pads launch!
+        if (jumpPadCooldown <= 0 && jumpHeightOffset < 0.4) {
+          for (const jp of arena.jumpPads) {
+            if (Math.hypot(playerPos.x - jp.x, playerPos.z - jp.z) < jp.radius) {
+              velocityY = jp.boostY;
+              jumpHeightOffset = 0.25;
+              jumpPadCooldown = 0.85;
+              audioSynth.playJumpPad();
+              alertMessage = '¡IMPULSO CINÉTICO ACTIVADO!';
+              alertTimer = 1.4;
+              break;
+            }
           }
         }
       }
 
       const targetStandY = isCrouching ? 1.12 : 1.68;
       eyeHeightCurrent = THREE.MathUtils.lerp(eyeHeightCurrent, targetStandY, Math.min(1, dt * 12));
-      playerPos.y = eyeHeightCurrent + jumpHeightOffset;
+      playerPos.y = floorY + eyeHeightCurrent + jumpHeightOffset;
 
       // Supply pickups rotation + collection
       for (const sup of supplyPickups) {
@@ -1464,8 +1881,9 @@ export function SurvivalArena3D({
             slotAmmo.primary = slotStats.primary.magSize;
             slotAmmo.secondary = slotStats.secondary.magSize;
             slotAmmo.rpg = slotStats.rpg.magSize;
+            grenadeCount = Math.min(4, grenadeCount + 1);
             isReloading = false;
-            alertMessage = 'MUNICIÓN RECARGADA AL 100%';
+            alertMessage = 'MUNICIÓN + GRANADA RECARGADA';
           }
           alertTimer = 1.6;
         }
@@ -1476,10 +1894,10 @@ export function SurvivalArena3D({
       const outsideZone = arenaMode === 'battle_royale' && distFromCenter > zoneRadius;
       if (!isOnline && arenaMode === 'battle_royale' && waveStatus === 'combat') {
         offlineZoneShrinkTimer -= dt;
-        if (offlineZoneShrinkTimer <= 0 && zoneRadius > 10) {
-          zoneRadius = Math.max(10, zoneRadius - 12);
+        if (offlineZoneShrinkTimer <= 0 && zoneRadius > 12) {
+          zoneRadius = Math.max(12, zoneRadius - 14);
           zonePhase += 1;
-          offlineZoneShrinkTimer = 18;
+          offlineZoneShrinkTimer = 20;
           alertMessage = `¡ZONA SEGURA REDUCIDA A ${zoneRadius}m!`;
           alertTimer = 2.6;
         }
@@ -1489,36 +1907,52 @@ export function SurvivalArena3D({
             offlineStormTick = 0;
             hp = Math.max(0, hp - 5);
             damageFlash = 0.6;
+            damageAngleDeg = null;
             audioSynth.playPlayerHit();
             if (hp <= 0) waveStatus = 'gameover';
           }
         }
       }
 
-      // Camera & recoil
+      // Camera, dynamic crosshair spread & recoil
       recoilPitch = THREE.MathUtils.lerp(recoilPitch, 0, Math.min(1, dt * 11));
       recoilYaw = THREE.MathUtils.lerp(recoilYaw, 0, Math.min(1, dt * 11));
       weaponKickZ = THREE.MathUtils.lerp(weaponKickZ, 0, Math.min(1, dt * 14));
+      boltKick = Math.max(0, boltKick - dt * 14);
+      inspectTimer = Math.max(0, inspectTimer - dt);
+
+      const targetSpread = isAds ? 4 : sprintingNow ? 19 : movingNow ? 14 : isCrouching ? 6 : 9;
+      crosshairSpread = THREE.MathUtils.lerp(crosshairSpread, targetSpread, Math.min(1, dt * 12));
 
       const bobY = jumpHeightOffset > 0.05 ? 0 : Math.sin(walkPhase) * 0.03;
-      const bobX = jumpHeightOffset > 0.05 ? 0 : Math.cos(walkPhase * 0.5) * 0.014;
       camera.position.set(playerPos.x, playerPos.y + bobY, playerPos.z);
       camera.rotation.order = 'YXZ';
       camera.rotation.y = yaw + recoilYaw;
       camera.rotation.x = Math.max(-1.0, Math.min(1.0, pitch + recoilPitch));
 
-      const targetFov = isAds ? slotStats[activeSlot].adsFov : 72;
+      const targetFov = isAds ? slotStats[activeSlot].adsFov : sprintingNow ? 77 : 72;
       if (Math.abs(camera.fov - targetFov) > 0.1) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 14));
         camera.updateProjectionMatrix();
       }
 
       if (builtWeapon) {
-        const targetPos = isAds
-          ? new THREE.Vector3(0, -0.155, -0.3)
-          : new THREE.Vector3(0.22 + bobX, -0.22 - Math.abs(bobY) * 0.4, -0.42);
-        builtWeapon.root.position.lerp(targetPos, Math.min(1, dt * 14));
-        builtWeapon.root.position.z += weaponKickZ;
+        const mult = progress.rpgClass === 'vanguardia' && skillActiveLeft > 0 ? 0.45 : 1;
+        const reloadDur = Math.max(0.1, slotStats[activeSlot].reloadTimeSec * mult);
+        applyWeaponViewmodelMotion(builtWeapon, {
+          isPistol: weaponSlots[activeSlot] === 'glock19',
+          adsAmount: isAds ? 1 : 0,
+          isMoving: movingNow,
+          isSprinting: sprintingNow,
+          isSliding: slideTimer > 0,
+          isReloading,
+          reloadProgress: isReloading ? Math.min(1, reloadElapsed / reloadDur) : 0,
+          inspectProgress: inspectTimer > 0 ? 1 - inspectTimer / 1.65 : 0,
+          gunKickZ: weaponKickZ,
+          boltKick,
+          recoilPitch,
+          elapsed,
+        });
       }
 
       // Target-lock detection on dead-center reticle (0,0) + Mobile Aim-Assist + Auto-Fire
@@ -1638,7 +2072,73 @@ export function SurvivalArena3D({
         }
       }
 
-      // Tracers & Explosions cleanup
+      // Frag Grenades + Airstrike Shells + Tracers & Explosions cleanup
+      for (let i = frags.length - 1; i >= 0; i--) {
+        const fg = frags[i];
+        fg.fuse -= dt;
+        fg.velocity.y -= 17.5 * dt;
+        fg.mesh.position.addScaledVector(fg.velocity, dt);
+        fg.mesh.rotation.x += 8 * dt;
+        fg.mesh.rotation.z += 6 * dt;
+        const gFloor = arena.getFloorHeightAt(fg.mesh.position.x, fg.mesh.position.z) + 0.12;
+        if (fg.mesh.position.y < gFloor) {
+          fg.mesh.position.y = gFloor;
+          if (Math.abs(fg.velocity.y) > 1.8) audioSynth.playGrenadeBounce();
+          fg.velocity.y = Math.abs(fg.velocity.y) * 0.42;
+          fg.velocity.x *= 0.68;
+          fg.velocity.z *= 0.68;
+        }
+        if (fg.fuse <= 0) {
+          const blastPos = fg.mesh.position.clone();
+          if (fg.fromEnemy) {
+            const distToP = _vTmp2.copy(playerPos).distanceTo(blastPos);
+            if (distToP < fg.blastRadius && hp > 0) {
+              const gDmg = Math.round(fg.damage * (1 - distToP / fg.blastRadius));
+              hp = Math.max(0, hp - gDmg);
+              damageFlash = 0.9;
+              const angToB = Math.atan2(blastPos.x - playerPos.x, blastPos.z - playerPos.z);
+              damageAngleDeg = THREE.MathUtils.radToDeg(yaw - angToB + Math.PI);
+              audioSynth.playPlayerHit();
+              if (hp <= 0) {
+                streakKills = 0;
+                if (arenaMode === 'pvp') {
+                  offlineRespawnTimer = 3.0;
+                } else {
+                  waveStatus = 'gameover';
+                }
+              }
+            }
+            const mat = new THREE.MeshBasicMaterial({ color: 0xff7a18, transparent: true, opacity: 0.88 });
+            const exM = new THREE.Mesh(blastGeo, mat);
+            exM.position.copy(blastPos);
+            const exL = new THREE.PointLight(0xff7722, 14, 16);
+            exL.position.copy(blastPos);
+            scene.add(exM, exL);
+            explosions.push({ mesh: exM, light: exL, age: 0 });
+            audioSynth.playExplosion();
+          } else {
+            spawnExplosion(blastPos, fg.blastRadius, fg.damage);
+          }
+          scene.remove(fg.mesh);
+          frags.splice(i, 1);
+        }
+      }
+
+      for (let i = airstrikes.length - 1; i >= 0; i--) {
+        const as = airstrikes[i];
+        if (as.delay > 0) {
+          as.delay -= dt;
+          continue;
+        }
+        as.y -= 48 * dt;
+        as.mesh.position.y = as.y;
+        if (as.y <= 0.3) {
+          spawnExplosion(_vTmp1.set(as.x, 0.4, as.z).clone(), 7.8, as.fromLocal ? 175 : 40);
+          scene.remove(as.mesh);
+          airstrikes.splice(i, 1);
+        }
+      }
+
       for (let i = tracers.length - 1; i >= 0; i--) {
         tracers[i].life -= dt;
         if (tracers[i].life <= 0) {
@@ -1660,12 +2160,32 @@ export function SurvivalArena3D({
         }
       }
 
-      // Bots AI (Survival waves OR PvP/BR tactical bots)
+      // Tactical Bot AI (Flanking, Strafing, Cover Seeking, Reloading, Grenades & Death Collapses)
       let activeBoss: SurvivalHudState['activeBoss'] = null;
       let aliveBots = 0;
 
       for (const bot of bots.values()) {
         if (!bot.alive) {
+          // Multi-limb death animation while corpse lingers
+          if (bot.deathTimer > 0) {
+            bot.deathTimer -= dt;
+            const elapsedDeath = bot.deathMaxTime - bot.deathTimer;
+            animateEnemyDeath(
+              bot.built,
+              Math.min(1, elapsedDeath / 0.72),
+              bot.deathStyle,
+              bot.deathDirX,
+              bot.deathDirZ
+            );
+            bot.built.muzzleFlash.visible = false;
+            bot.built.hitMaterials.forEach((m) => m.emissive.setHex(0x000000));
+            if (bot.deathTimer <= 0) {
+              bot.built.root.visible = false;
+              if (!bot.isPvpBot || arenaMode === 'battle_royale') {
+                // Keep cleanup lightweight
+              }
+            }
+          }
           if (bot.isPvpBot && arenaMode === 'pvp' && bot.respawnTimer > 0) {
             bot.respawnTimer -= dt;
             if (bot.respawnTimer <= 0) {
@@ -1674,6 +2194,11 @@ export function SurvivalArena3D({
               bot.z = sp[1];
               bot.hp = bot.maxHp;
               bot.alive = true;
+              bot.ammoInMag = 18;
+              bot.reloadTimer = 0;
+              bot.deathTimer = 0;
+              bot.aiState = 'advance';
+              resetEnemyRigPose(bot.built);
               bot.built.root.position.set(bot.x, 0, bot.z);
               bot.built.root.visible = true;
               rebuildShootableTargets();
@@ -1704,124 +2229,238 @@ export function SurvivalArena3D({
           bot.built.hitMaterials.forEach((m) => m.emissive.setHex(0x000000));
         }
 
-        // PvP / BR Bots patrol tactical waypoints + duel player/each other; Survival bots chase player
+        // Reload timer
+        if (bot.reloadTimer > 0) {
+          bot.reloadTimer -= dt;
+          bot.crouching = true;
+          if (bot.reloadTimer <= 0) {
+            bot.ammoInMag = bot.role === 'heavy' || isBoss ? 40 : 18;
+            bot.crouching = false;
+            bot.aiState = 'strafe';
+          }
+        }
+
+        // Target selection (PvP/BR picks nearest rival; Survival targets player)
         let targetX = playerPos.x;
         let targetZ = playerPos.z;
         let targetIsBot: ArenaBotEntity | null = null;
 
         if (bot.isPvpBot) {
-          // Battle Royale bots fight nearest rival (player or another bot!)
-          if (arenaMode === 'battle_royale') {
-            let bestDist = hp > 0 ? Math.hypot(playerPos.x - bot.x, playerPos.z - bot.z) : 999;
-            for (const other of bots.values()) {
-              if (!other.alive || other.id === bot.id) continue;
-              const d = Math.hypot(other.x - bot.x, other.z - bot.z);
-              if (d < bestDist - 2) {
-                bestDist = d;
-                targetX = other.x;
-                targetZ = other.z;
-                targetIsBot = other;
-              }
+          let bestDist = hp > 0 ? Math.hypot(playerPos.x - bot.x, playerPos.z - bot.z) : 999;
+          for (const other of bots.values()) {
+            if (!other.alive || other.id === bot.id) continue;
+            const d = Math.hypot(other.x - bot.x, other.z - bot.z);
+            if (d < bestDist - 2) {
+              bestDist = d;
+              targetX = other.x;
+              targetZ = other.z;
+              targetIsBot = other;
             }
-          }
-
-          // Move toward waypoint (stay inside safe zone in BR)
-          const gx = bot.waypointX - bot.x;
-          const gz = bot.waypointZ - bot.z;
-          const gDist = Math.hypot(gx, gz);
-          if (gDist < 1.2 || Math.hypot(bot.x, bot.z) > zoneRadius - 2) {
-            const safeLim = Math.max(5, zoneRadius - 4);
-            const ang = Math.random() * Math.PI * 2;
-            const r = Math.random() * safeLim;
-            bot.waypointX = Math.cos(ang) * r;
-            bot.waypointZ = Math.sin(ang) * r;
-            bot.crouching = Math.random() < 0.25;
-          } else {
-            const step = 4.1 * dt;
-            const res = resolveCylinderColliders(
-              bot.x + (gx / gDist) * step,
-              bot.z + (gz / gDist) * step,
-              0.6,
-              arena.colliders,
-              arena.bounds
-            );
-            bot.x = res.x;
-            bot.z = res.z;
-            bot.walkPhase += dt * 9.5;
-            const swing = Math.sin(bot.walkPhase) * 0.48;
-            bot.built.leftLeg.rotation.x = swing;
-            bot.built.rightLeg.rotation.x = -swing;
-          }
-          bot.built.bodyPivot.position.y = THREE.MathUtils.lerp(
-            bot.built.bodyPivot.position.y,
-            bot.crouching ? -0.42 : 0,
-            dt * 8
-          );
-          bot.built.root.position.set(bot.x, 0, bot.z);
-        } else {
-          const dx = playerPos.x - bot.x;
-          const dz = playerPos.z - bot.z;
-          const dist = Math.hypot(dx, dz) || 1;
-          const minRange = bot.role === 'sniper' ? 14 : isBoss ? 8 : 5.5;
-          const moveSpeed =
-            (isBoss ? 2.6 : bot.role === 'heavy' ? 2.9 : 3.7) * (1 + Math.min(0.4, round * 0.03));
-
-          if (dist > minRange && hp > 0) {
-            const step = moveSpeed * dt;
-            const res = resolveCylinderColliders(
-              bot.x + (dx / dist) * step,
-              bot.z + (dz / dist) * step,
-              0.65,
-              arena.colliders,
-              arena.bounds
-            );
-            bot.x = res.x;
-            bot.z = res.z;
-            bot.walkPhase += dt * 9;
-            const swing = Math.sin(bot.walkPhase) * 0.42;
-            bot.built.leftLeg.rotation.x = swing;
-            bot.built.rightLeg.rotation.x = -swing;
-            bot.built.root.position.set(bot.x, 0, bot.z);
           }
         }
 
-        const dx = targetX - bot.x;
-        const dz = targetZ - bot.z;
-        const dist = Math.hypot(dx, dz) || 1;
-        bot.built.root.rotation.y = Math.atan2(dx, dz);
+        const dxTgt = targetX - bot.x;
+        const dzTgt = targetZ - bot.z;
+        const distTgt = Math.hypot(dxTgt, dzTgt) || 1;
+        const dirX = dxTgt / distTgt;
+        const dirZ = dzTgt / distTgt;
+        const perpX = -dirZ;
+        const perpZ = dirX;
+
+        // Strafe timer & smart state transitions
+        bot.strafeTimer -= dt;
+        if (bot.strafeTimer <= 0) {
+          bot.strafeTimer = 1.1 + Math.random() * 1.4;
+          bot.strafeDir = bot.strafeDir === 1 ? -1 : 1;
+          if (bot.reloadTimer <= 0) {
+            if (bot.hp < bot.maxHp * 0.38 && arena.coverSpots.length > 0) {
+              bot.aiState = 'cover';
+              let nearest = arena.coverSpots[0];
+              let bestD = Infinity;
+              for (const cs of arena.coverSpots) {
+                const cd = Math.hypot(cs.x - bot.x, cs.z - bot.z);
+                if (cd < bestD) {
+                  bestD = cd;
+                  nearest = cs;
+                }
+              }
+              bot.coverX = nearest.x;
+              bot.coverZ = nearest.z;
+            } else if (distTgt < 24) {
+              bot.aiState = 'strafe';
+              bot.crouching = Math.random() < 0.25;
+            } else {
+              bot.aiState = Math.random() < 0.55 ? 'flank' : 'advance';
+              bot.crouching = false;
+            }
+          }
+        }
+
+        // Compute movement vector based on tactical state
+        let moveX = 0;
+        let moveZ = 0;
+        let moveSpeed = (isBoss ? 2.8 : bot.role === 'heavy' ? 3.1 : 4.2) * (1 + Math.min(0.35, round * 0.025));
+
+        const outsideStorm = arenaMode === 'battle_royale' && Math.hypot(bot.x, bot.z) > zoneRadius - 4;
+        if (outsideStorm) {
+          // Urgent sprint toward safe zone center
+          const centerLen = Math.hypot(bot.x, bot.z) || 1;
+          moveX = -bot.x / centerLen;
+          moveZ = -bot.z / centerLen;
+          moveSpeed = 5.1;
+          bot.crouching = false;
+        } else if (bot.aiState === 'cover' && bot.coverX !== null && bot.coverZ !== null) {
+          const cx = bot.coverX - bot.x;
+          const cz = bot.coverZ - bot.z;
+          const cd = Math.hypot(cx, cz);
+          if (cd > 1.0) {
+            moveX = cx / cd;
+            moveZ = cz / cd;
+            moveSpeed = 4.6;
+          } else {
+            bot.crouching = true;
+          }
+        } else if (bot.isPvpBot && bot.hp < bot.maxHp * 0.55) {
+          // Hunt nearest active medkit pickup in PvP/BR
+          let medPickup: SupplyPickup | null = null;
+          let bestMedD = 42;
+          for (const sup of supplyPickups) {
+            if (!sup.active || sup.kind !== 'medkit') continue;
+            const sd = Math.hypot(sup.x - bot.x, sup.z - bot.z);
+            if (sd < bestMedD) {
+              bestMedD = sd;
+              medPickup = sup;
+            }
+          }
+          if (medPickup) {
+            const md = Math.hypot(medPickup.x - bot.x, medPickup.z - bot.z) || 1;
+            moveX = (medPickup.x - bot.x) / md;
+            moveZ = (medPickup.z - bot.z) / md;
+            if (md < 1.6) {
+              medPickup.active = false;
+              medPickup.mesh.visible = false;
+              medPickup.respawnTimer = 15;
+              bot.hp = Math.min(bot.maxHp, bot.hp + 55);
+            }
+          }
+        }
+
+        if (moveX === 0 && moveZ === 0 && (targetIsBot || hp > 0)) {
+          const preferredMin = bot.role === 'sniper' ? 18 : isBoss ? 9 : 7.5;
+          if (distTgt > preferredMin) {
+            if (bot.aiState === 'flank') {
+              moveX = dirX * 0.72 + perpX * bot.flankSign * 0.69;
+              moveZ = dirZ * 0.72 + perpZ * bot.flankSign * 0.69;
+            } else {
+              moveX = dirX;
+              moveZ = dirZ;
+            }
+          } else {
+            // Lateral combat strafing in duels!
+            moveX = perpX * bot.strafeDir * 0.85 - (distTgt < 4.5 ? dirX * 0.45 : 0);
+            moveZ = perpZ * bot.strafeDir * 0.85 - (distTgt < 4.5 ? dirZ * 0.45 : 0);
+            moveSpeed *= 0.82;
+          }
+        }
+
+        if (Math.hypot(moveX, moveZ) > 0.05 && bot.reloadTimer <= 0) {
+          const mLen = Math.hypot(moveX, moveZ) || 1;
+          const step = moveSpeed * dt;
+          const res = resolveCylinderColliders(
+            bot.x + (moveX / mLen) * step,
+            bot.z + (moveZ / mLen) * step,
+            0.62,
+            arena.colliders,
+            arena.bounds
+          );
+          bot.x = res.x;
+          bot.z = res.z;
+          bot.walkPhase += dt * (bot.crouching ? 6 : 9.8);
+          const swing = Math.sin(bot.walkPhase) * 0.46;
+          bot.built.leftLeg.rotation.x = swing;
+          bot.built.rightLeg.rotation.x = -swing;
+        } else {
+          bot.built.leftLeg.rotation.x = THREE.MathUtils.lerp(bot.built.leftLeg.rotation.x, 0, dt * 8);
+          bot.built.rightLeg.rotation.x = THREE.MathUtils.lerp(bot.built.rightLeg.rotation.x, 0, dt * 8);
+        }
+
+        bot.built.bodyPivot.position.y = THREE.MathUtils.lerp(
+          bot.built.bodyPivot.position.y,
+          bot.crouching ? -0.4 : 0,
+          dt * 8
+        );
+        bot.built.root.position.set(bot.x, 0, bot.z);
+        bot.built.root.rotation.y = Math.atan2(dxTgt, dzTgt);
+
+        // Enemy Grenade Throw when player is mid-range & exposed
+        bot.grenadeCooldown -= dt;
+        if (
+          !isOnline &&
+          !targetIsBot &&
+          hp > 0 &&
+          bot.reloadTimer <= 0 &&
+          bot.grenadeCooldown <= 0 &&
+          distTgt > 11 &&
+          distTgt < 26 &&
+          (bot.isPvpBot || bot.role === 'commander' || isBoss)
+        ) {
+          bot.grenadeCooldown = 11 + Math.random() * 6;
+          const gOrigin = new THREE.Vector3(bot.x, 1.55, bot.z);
+          const flightT = 1.15;
+          const gVel = new THREE.Vector3(
+            (playerPos.x - bot.x) / flightT,
+            0.5 * 17.5 * flightT - (1.55 - floorY) / flightT,
+            (playerPos.z - bot.z) / flightT
+          );
+          spawnFrag(gOrigin, gVel, true);
+          alertMessage = '¡CUIDADO — GRANADA ENEMIGA!';
+          alertTimer = 1.8;
+        }
 
         bot.attackCooldown -= dt;
         if (bot.muzzleFlashTimer > 0) {
           bot.muzzleFlashTimer -= dt;
           bot.built.muzzleFlash.visible = bot.muzzleFlashTimer > 0;
         }
-        if (bot.attackCooldown <= 0 && (targetIsBot || hp > 0) && dist < 56) {
-          bot.attackCooldown = isBoss ? 0.95 : bot.isPvpBot ? 1.35 : bot.role === 'sniper' ? 2.4 : 1.55;
+        if (
+          bot.reloadTimer <= 0 &&
+          bot.attackCooldown <= 0 &&
+          (targetIsBot || hp > 0) &&
+          distTgt < 62
+        ) {
+          bot.attackCooldown = isBoss ? 0.65 : bot.isPvpBot ? 1.15 : bot.role === 'sniper' ? 2.2 : 1.35;
           bot.muzzleFlashTimer = 0.08;
           bot.built.muzzleFlash.visible = true;
+          bot.ammoInMag -= 1;
+          if (bot.ammoInMag <= 0) {
+            bot.reloadTimer = 1.65;
+          }
 
-          const eyePos = new THREE.Vector3(bot.x, 1.45, bot.z);
-          const aimVec = new THREE.Vector3(targetX, targetIsBot ? 1.25 : playerPos.y - 0.1, targetZ).sub(
-            eyePos
-          );
-          raycaster.set(eyePos, aimVec.clone().normalize());
+          const eyePos = _vTmp1.set(bot.x, 1.45, bot.z);
+          const targetPt = _vTmp2.set(targetX, targetIsBot ? 1.25 : playerPos.y - 0.1, targetZ);
+          const aimVec = _vTmp3.copy(targetPt).sub(eyePos).normalize();
+          raycaster.set(eyePos, aimVec);
           const blockers = raycaster.intersectObjects(arena.shootableWorldMeshes, false);
-          const blocked = blockers.length > 0 && blockers[0].distance < dist - 0.8;
+          const blocked = blockers.length > 0 && blockers[0].distance < distTgt - 0.8;
 
           if (!blocked) {
+            // Visible enemy tracer beam!
+            spawnTracer(eyePos.clone().addScaledVector(aimVec, 0.8), targetPt.clone());
+
             if (targetIsBot) {
               if (Math.random() < 0.55) {
                 targetIsBot.hp -= 24;
                 targetIsBot.hitFlash = 0.14;
                 if (targetIsBot.hp <= 0) {
                   targetIsBot.alive = false;
-                  scene.remove(targetIsBot.built.root);
-                  targetIsBot.built.dispose();
+                  targetIsBot.deathTimer = 2.1;
+                  targetIsBot.deathMaxTime = 2.1;
+                  targetIsBot.deathStyle = 'backward';
                   pushKillFeed(`${bot.name} → ${targetIsBot.name}`);
                   rebuildShootableTargets();
                 }
               }
-            } else if (!isOnline && Math.random() < (isBoss ? 0.72 : bot.isPvpBot ? 0.42 : 0.48)) {
+            } else if (!isOnline && Math.random() < (isBoss ? 0.72 : bot.isPvpBot ? 0.44 : 0.48)) {
               const titanShield = progress.rpgClass === 'titan' && skillActiveLeft > 0 ? 0.5 : 1;
               const rawDmg = Math.round(
                 (isBoss ? 14 : bot.isPvpBot ? 11 : 8) * (1 + round * 0.05) * titanShield
@@ -1834,8 +2473,11 @@ export function SurvivalArena3D({
                 hp = Math.max(0, hp - rawDmg);
               }
               damageFlash = 0.85;
+              const angToBot = Math.atan2(bot.x - playerPos.x, bot.z - playerPos.z);
+              damageAngleDeg = THREE.MathUtils.radToDeg(yaw - angToBot + Math.PI);
               audioSynth.playPlayerHit();
               if (hp <= 0) {
+                streakKills = 0;
                 if (arenaMode === 'pvp') {
                   offlineRespawnTimer = 3.0;
                   pushKillFeed(`${bot.name} → Tú`);
@@ -1846,6 +2488,9 @@ export function SurvivalArena3D({
                 }
               }
             }
+          } else if (blockers[0].object.userData?.propId) {
+            // Bots shooting destructible cover chip away at it!
+            damageDestructible(blockers[0].object.userData.propId, 16, blockers[0].point, false);
           }
         }
       }
@@ -1891,6 +2536,14 @@ export function SurvivalArena3D({
       const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
 
       for (const rp of remotePlayers.values()) {
+        if (!rp.data.alive) {
+          if (rp.deathTimer > 0) {
+            rp.deathTimer -= dt;
+            animateEnemyDeath(rp.built, Math.min(1, (2.2 - rp.deathTimer) / 0.7), rp.deathStyle);
+            if (rp.deathTimer <= 0) rp.built.root.visible = false;
+          }
+          continue;
+        }
         const moveDist = rp.built.root.position.distanceTo(rp.targetPos);
         rp.built.root.position.lerp(rp.targetPos, Math.min(1, dt * 12));
         rp.built.root.rotation.y = rp.targetYaw + Math.PI;
@@ -2063,6 +2716,13 @@ export function SurvivalArena3D({
           playerZ: playerPos.z,
           playerYaw: yaw,
           radarBlips,
+          grenadeCount,
+          streakKills,
+          uavActiveLeft,
+          airstrikeReady,
+          crosshairSpread,
+          damageAngleDeg,
+          medalBanner,
         });
       }
 
@@ -2080,6 +2740,9 @@ export function SurvivalArena3D({
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerUp);
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock?.();
+      }
       mpClient?.disconnect();
       clearAllBots();
       for (const rp of remotePlayers.values()) {
@@ -2087,7 +2750,10 @@ export function SurvivalArena3D({
         rp.built.dispose();
       }
       remotePlayers.clear();
+      for (const fg of frags) scene.remove(fg.mesh);
+      for (const as of airstrikes) scene.remove(as.mesh);
       if (builtWeapon) builtWeapon.dispose();
+      debrisSystem.dispose(scene);
       zoneWallGeo.dispose();
       zoneWallMat.dispose();
       zoneRingGeo.dispose();
@@ -2101,6 +2767,9 @@ export function SurvivalArena3D({
       tracerMat.dispose();
       rocketGeo.dispose();
       rocketMat.dispose();
+      fragGeo.dispose();
+      fragFriendlyMat.dispose();
+      fragEnemyMat.dispose();
       blastGeo.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {

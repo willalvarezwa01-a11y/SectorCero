@@ -6,6 +6,8 @@ export interface BuiltWeapon {
   root: THREE.Group;
   boltGroup: THREE.Group;
   magGroup: THREE.Group;
+  leftArmGroup: THREE.Group;
+  rightArmGroup: THREE.Group;
   muzzlePoint: THREE.Object3D;
   opticCenterLocal: THREE.Vector3;
   dispose: () => void;
@@ -42,6 +44,8 @@ export function buildWeapon3D(
   const root = new THREE.Group();
   const boltGroup = new THREE.Group();
   const magGroup = new THREE.Group();
+  const leftArmGroup = new THREE.Group();
+  const rightArmGroup = new THREE.Group();
   const muzzlePoint = new THREE.Object3D();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -895,7 +899,7 @@ export function buildWeapon3D(
     const rForearm = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.043, 0.054, 0.29, 14)), sleeveMat);
     rForearm.rotation.set(Math.PI / 2.3, 0, -0.25);
     rForearm.position.set(0.11, -0.14, 0.31);
-    root.add(rHand, rKnuckle, rWrist, rForearm);
+    rightArmGroup.add(rHand, rKnuckle, rWrist, rForearm);
 
     // Left support hand & forearm + tactical wrist watch
     const lHandZ = weaponId === 'glock19' ? 0.07 : handguardZ;
@@ -910,13 +914,16 @@ export function buildWeapon3D(
     const lForearm = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.041, 0.052, 0.34, 14)), sleeveMat);
     lForearm.rotation.set(Math.PI / 2.5, 0, 0.48);
     lForearm.position.set(-0.16, -0.13, lHandZ + 0.22);
-    root.add(lHand, lKnuckle, watchFace, lForearm);
+    leftArmGroup.add(lHand, lKnuckle, watchFace, lForearm);
   }
+  root.add(rightArmGroup, leftArmGroup);
 
   return {
     root,
     boltGroup,
     magGroup,
+    leftArmGroup,
+    rightArmGroup,
     muzzlePoint,
     opticCenterLocal,
     dispose: () => {

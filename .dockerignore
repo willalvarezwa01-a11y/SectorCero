@@ -1,0 +1,9 @@
+node_modules
+dist
+dev-dist
+android
+.git
+*.log
+.env
+.env.*
+!.env.example

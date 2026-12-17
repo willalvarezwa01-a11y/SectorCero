@@ -63,14 +63,14 @@ interface RoomState {
 const rooms = new Map<string, RoomState>();
 
 const ARENA_SPAWN_RING: [number, number][] = [
-  [-26, -58],
-  [48, -54],
-  [-62, -4],
-  [62, -4],
-  [-42, 46],
-  [48, 48],
-  [0, -64],
-  [0, 62],
+  [-42, -88],
+  [64, -84],
+  [-88, -10],
+  [88, 10],
+  [-62, 74],
+  [66, 76],
+  [0, -90],
+  [0, 88],
 ];
 
 function maxPlayersForMode(mode: RoomMode): number {
@@ -197,9 +197,9 @@ function createRoom(code: string, mode: RoomMode): RoomState {
     bestRound: 1,
     waveStatus: 'combat',
     intermissionEndsAt: 0,
-    zoneRadius: 74,
+    zoneRadius: 102,
     zonePhase: 1,
-    nextShrinkAt: Date.now() + 25000,
+    nextShrinkAt: Date.now() + 26000,
     winnerName: null,
     players: new Map(),
     enemies: new Map(),
@@ -367,9 +367,9 @@ async function startServer() {
       room.lastActivity = Date.now();
 
       if (type === 'player_update') {
-        player.x = clampNum(msg.x, -82, 82, player.x);
-        player.y = clampNum(msg.y, 0.5, 10, player.y);
-        player.z = clampNum(msg.z, -82, 82, player.z);
+        player.x = clampNum(msg.x, -108, 108, player.x);
+        player.y = clampNum(msg.y, 0.5, 16, player.y);
+        player.z = clampNum(msg.z, -108, 108, player.z);
         player.yaw = clampNum(msg.yaw, -Math.PI * 8, Math.PI * 8, player.yaw);
         player.crouching = Boolean(msg.crouching);
         if (typeof msg.weaponId === 'string') {
@@ -477,11 +477,44 @@ async function startServer() {
           skill,
           players: Array.from(room.players.values()),
         });
+      } else if (type === 'prop_damaged') {
+        const propId = typeof msg.propId === 'string' ? msg.propId.slice(0, 48) : '';
+        if (!propId) return;
+        broadcast(
+          room,
+          {
+            type: 'prop_damaged',
+            propId,
+            damage: clampNum(msg.damage, 1, 500, 35),
+            destroyed: Boolean(msg.destroyed),
+            attackerId: playerId,
+          },
+          playerId
+        );
+      } else if (type === 'frag_throw') {
+        broadcast(
+          room,
+          {
+            type: 'frag_throw',
+            playerId,
+            origin: msg.origin,
+            vel: msg.vel,
+          },
+          playerId
+        );
+      } else if (type === 'airstrike_call') {
+        broadcast(room, {
+          type: 'airstrike_call',
+          playerId,
+          playerName: player.name,
+          targetX: clampNum(msg.targetX, -105, 105, 0),
+          targetZ: clampNum(msg.targetZ, -105, 105, 0),
+        });
       } else if (type === 'restart_survival') {
         room.round = 1;
-        room.zoneRadius = 74;
+        room.zoneRadius = 102;
         room.zonePhase = 1;
-        room.nextShrinkAt = Date.now() + 25000;
+        room.nextShrinkAt = Date.now() + 26000;
         room.winnerName = null;
         room.waveStatus = 'combat';
         let idx = 0;
@@ -625,8 +658,8 @@ async function startServer() {
         }
       } else if (room.mode === 'battle_royale' && room.waveStatus === 'combat') {
         let changed = false;
-        if (now >= room.nextShrinkAt && room.zoneRadius > 10) {
-          room.zoneRadius = Math.max(10, room.zoneRadius - 12);
+        if (now >= room.nextShrinkAt && room.zoneRadius > 12) {
+          room.zoneRadius = Math.max(12, room.zoneRadius - 14);
           room.zonePhase += 1;
           room.nextShrinkAt = now + 18000;
           changed = true;

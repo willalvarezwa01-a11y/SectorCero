@@ -5,9 +5,11 @@ import {
   Check,
   Copy,
   Crosshair,
+  Flame,
   Home,
   Move,
   Pause,
+  Radar,
   RotateCcw,
   RotateCw,
   Shield,
@@ -90,6 +92,13 @@ export interface SurvivalHudState {
   playerZ: number;
   playerYaw: number;
   radarBlips: RadarBlip[];
+  grenadeCount: number;
+  streakKills: number;
+  uavActiveLeft: number;
+  airstrikeReady: boolean;
+  crosshairSpread: number;
+  damageAngleDeg: number | null;
+  medalBanner: string | null;
 }
 
 export interface SurvivalControlsHandle {
@@ -101,9 +110,12 @@ export interface SurvivalControlsHandle {
   setFiring: (firing: boolean) => void;
   toggleAds: () => void;
   triggerReload: () => void;
+  triggerInspect: () => void;
+  throwGrenade: () => void;
+  triggerStreak: () => void;
   switchSlot: (slot: 'primary' | 'secondary' | 'rpg') => void;
   triggerSkill: () => void;
-  buySupply: (item: 'medkit' | 'armor' | 'ammo' | 'rpg_ammo') => boolean;
+  buySupply: (item: 'medkit' | 'armor' | 'ammo' | 'rpg_ammo' | 'grenade') => boolean;
   restartMatch: () => void;
   setAutoFire: (enabled: boolean) => void;
 }
@@ -129,10 +141,12 @@ const CONTROL_LABELS: Record<HudControlId, string> = {
   ads: 'Apuntar (Mira)',
   reload: 'Recargar',
   jump: 'Saltar',
-  crouch: 'Agachar',
+  crouch: 'Agachar / Deslizar',
   sprint: 'Correr',
   skill: 'Habilidad RPG',
   weapons: 'Armas + Munición',
+  grenade: 'Granada Frag',
+  streak: 'Racha (UAV / Ataque)',
 };
 
 export function SurvivalHUD({
@@ -239,8 +253,9 @@ export function SurvivalHUD({
       ? `ring-2 ${selectedControl === id ? 'ring-amber-400 bg-amber-500/20' : 'ring-sky-400/70'} rounded-xl`
       : '';
 
-  // Minimap coordinate converter (world radius ~80m -> 44px radar radius)
-  const radarScale = 44 / 82;
+  // Minimap coordinate converter (world radius ~112m -> 44px radar radius)
+  const radarScale = 44 / 112;
+  const spreadPx = Math.max(3, Math.min(26, hud.crosshairSpread));
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between select-none">
@@ -254,6 +269,19 @@ export function SurvivalHUD({
               'radial-gradient(circle at center, transparent 46%, rgba(220, 38, 38, 0.78) 100%)',
           }}
         />
+      )}
+
+      {/* Directional Hit Arc */}
+      {hud.damageFlash > 0.08 && hud.damageAngleDeg !== null && (
+        <div
+          className="pointer-events-none fixed inset-0 flex items-center justify-center"
+          style={{ opacity: Math.min(1, hud.damageFlash) }}
+        >
+          <div
+            className="w-44 h-44 rounded-full border-t-[6px] border-t-red-500 border-x-transparent border-b-transparent"
+            style={{ transform: `rotate(${hud.damageAngleDeg}deg)` }}
+          />
+        </div>
       )}
 
       {/* Active Skill Vignette */}
@@ -296,8 +324,15 @@ export function SurvivalHUD({
         {/* Top Left: Compact Radar Minimap + Vitals */}
         <div className="pointer-events-auto flex items-start gap-2">
           {/* Circular CoD-style Tactical Radar */}
-          <div className="relative w-[94px] h-[94px] rounded-full bg-[#090b0f]/88 border-2 border-white/20 overflow-hidden shrink-0">
+          <div
+            className={`relative w-[94px] h-[94px] rounded-full bg-[#090b0f]/88 border-2 overflow-hidden shrink-0 ${
+              hud.uavActiveLeft > 0 ? 'border-cyan-400 shadow-[0_0_16px_rgba(34,211,238,0.45)]' : 'border-white/20'
+            }`}
+          >
             <div className="absolute inset-0 border border-white/10 rounded-full scale-50" />
+            {hud.uavActiveLeft > 0 && (
+              <div className="absolute inset-1 rounded-full border border-cyan-400/60 animate-ping" />
+            )}
             {hud.arenaMode === 'battle_royale' && (
               <div
                 className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-sky-400/80 bg-sky-500/5"
@@ -451,6 +486,12 @@ export function SurvivalHUD({
             </div>
           )}
 
+          {hud.medalBanner && (
+            <div className="px-4 py-1 rounded bg-[#090b0f]/92 border border-amber-400/80 text-amber-300 font-display font-bold text-xs tracking-widest shadow-[0_0_20px_rgba(245,158,11,0.4)]">
+              ★ {hud.medalBanner} ★
+            </div>
+          )}
+
           {hud.alertMessage && (
             <div className="px-3 py-1 rounded bg-amber-500/95 text-slate-950 font-display font-bold text-xs tracking-wide">
               {hud.alertMessage}
@@ -542,10 +583,10 @@ export function SurvivalHUD({
         </div>
       </div>
 
-      {/* Strict Dead-Center Reticle matching Three.js (0,0) NDC */}
+      {/* Strict Dead-Center Dynamic Expanding Crosshair matching Three.js (0,0) NDC */}
       {!editingLayout && (
-        <div className="fixed inset-0 pointer-events-none flex items-center justify-center">
-          <div className="relative w-12 h-12 flex items-center justify-center">
+        <div className="fixed inset-0 pointer-events-none flex flex-col items-center justify-center">
+          <div className="relative w-16 h-16 flex items-center justify-center">
             <div
               className={`w-1.5 h-1.5 rounded-full ${
                 hud.targetLocked
@@ -553,10 +594,22 @@ export function SurvivalHUD({
                   : 'bg-amber-400 shadow-[0_0_6px_rgba(245,158,11,0.9)]'
               }`}
             />
-            <div className={`absolute left-1.5 w-2.5 h-[2px] ${hud.targetLocked ? 'bg-red-400' : 'bg-white/85'}`} />
-            <div className={`absolute right-1.5 w-2.5 h-[2px] ${hud.targetLocked ? 'bg-red-400' : 'bg-white/85'}`} />
-            <div className={`absolute top-1.5 h-2.5 w-[2px] ${hud.targetLocked ? 'bg-red-400' : 'bg-white/85'}`} />
-            <div className={`absolute bottom-1.5 h-2.5 w-[2px] ${hud.targetLocked ? 'bg-red-400' : 'bg-white/85'}`} />
+            <div
+              className={`absolute h-[2px] w-2.5 ${hud.targetLocked ? 'bg-red-400' : 'bg-white/90'}`}
+              style={{ transform: `translateX(${-(spreadPx + 6)}px)` }}
+            />
+            <div
+              className={`absolute h-[2px] w-2.5 ${hud.targetLocked ? 'bg-red-400' : 'bg-white/90'}`}
+              style={{ transform: `translateX(${spreadPx + 6}px)` }}
+            />
+            <div
+              className={`absolute w-[2px] h-2.5 ${hud.targetLocked ? 'bg-red-400' : 'bg-white/90'}`}
+              style={{ transform: `translateY(${-(spreadPx + 6)}px)` }}
+            />
+            <div
+              className={`absolute w-[2px] h-2.5 ${hud.targetLocked ? 'bg-red-400' : 'bg-white/90'}`}
+              style={{ transform: `translateY(${spreadPx + 6}px)` }}
+            />
 
             {hud.hitMarkerType !== 'none' && (
               <svg viewBox="0 0 36 36" className="absolute inset-0 w-full h-full">
@@ -579,6 +632,20 @@ export function SurvivalHUD({
               </svg>
             )}
           </div>
+
+          {hud.isReloading && (
+            <div className="mt-1 w-24">
+              <div className="text-[9px] font-bold text-center text-amber-300 tracking-wider mb-0.5">
+                RECARGANDO
+              </div>
+              <div className="h-1 w-full rounded bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-amber-400 origin-left"
+                  style={{ transform: `scaleX(${Math.max(0.05, Math.min(1, hud.reloadProgress))})` }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -909,6 +976,50 @@ export function SurvivalHUD({
         <span>DISPARAR</span>
       </button>
 
+      {/* 10. Frag Grenade */}
+      <button
+        type="button"
+        style={makeDraggableStyle('grenade')}
+        onPointerDown={(e) => startControlDrag('grenade', e)}
+        onPointerMove={moveControlDrag}
+        onPointerUp={endControlDrag}
+        onClick={() => !editingLayout && controlsRef.current?.throwGrenade()}
+        className={`pointer-events-auto touch-none h-11 px-2.5 rounded-full border text-xs font-bold flex items-center gap-1 cursor-pointer ${
+          hud.grenadeCount > 0
+            ? 'bg-orange-500/90 hover:bg-orange-400 text-slate-950 border-orange-200'
+            : 'bg-[#0a0c10]/80 text-slate-500 border-white/15'
+        } ${editHighlightClass('grenade')}`}
+      >
+        <Flame className="w-4 h-4" />
+        <span className="font-mono-num">{hud.grenadeCount}</span>
+      </button>
+
+      {/* 11. CoD Mobile Scorestreak (3 Kills = UAV, 5 Kills = Airstrike) */}
+      <button
+        type="button"
+        style={makeDraggableStyle('streak')}
+        onPointerDown={(e) => startControlDrag('streak', e)}
+        onPointerMove={moveControlDrag}
+        onPointerUp={endControlDrag}
+        onClick={() => !editingLayout && controlsRef.current?.triggerStreak()}
+        className={`pointer-events-auto touch-none h-10 px-3 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
+          hud.airstrikeReady
+            ? 'bg-red-600 hover:bg-red-500 text-white border-red-300 shadow-[0_0_16px_rgba(239,68,68,0.5)]'
+            : hud.streakKills >= 3
+            ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 border-cyan-200 shadow-[0_0_14px_rgba(34,211,238,0.45)]'
+            : 'bg-[#0a0c10]/85 text-slate-300 border-white/15'
+        } ${editHighlightClass('streak')}`}
+      >
+        <Radar className="w-3.5 h-3.5" />
+        <span>
+          {hud.airstrikeReady
+            ? 'ATAQUE AÉREO [X]'
+            : hud.streakKills >= 3
+            ? 'UAV LISTO [X]'
+            : `RACHA ${hud.streakKills}/3`}
+        </span>
+      </button>
+
       {/* Tactical Supply Shop Modal */}
       {shopOpen && (
         <div className="pointer-events-auto fixed inset-0 z-30 bg-[#090b0f]/80 flex items-center justify-center p-4">
@@ -949,6 +1060,18 @@ export function SurvivalHUD({
             >
               <span className="text-white font-semibold">Caja de Munición (Recarga Instantánea)</span>
               <span className="font-mono-num text-amber-400 font-bold">60 CR</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => controlsRef.current?.buySupply('grenade')}
+              className="min-h-[44px] rounded-lg bg-[#0a0c10] hover:bg-slate-800 border border-white/12 px-3.5 py-2 flex items-center justify-between text-xs cursor-pointer"
+            >
+              <span className="text-white font-semibold flex items-center gap-1.5">
+                <Flame className="w-3.5 h-3.5 text-orange-400" />
+                <span>Granadas Frag x2</span>
+              </span>
+              <span className="font-mono-num text-amber-400 font-bold">70 CR</span>
             </button>
 
             <button

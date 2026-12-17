@@ -111,6 +111,26 @@ export type ServerEvent =
       winnerName?: string | null;
       waveStatus?: 'combat' | 'intermission' | 'gameover';
     }
+  | {
+      type: 'prop_damaged';
+      propId: string;
+      damage: number;
+      destroyed: boolean;
+      attackerId: string;
+    }
+  | {
+      type: 'frag_throw';
+      playerId: string;
+      origin: [number, number, number];
+      vel: [number, number, number];
+    }
+  | {
+      type: 'airstrike_call';
+      playerId: string;
+      playerName: string;
+      targetX: number;
+      targetZ: number;
+    }
   | { type: 'pong'; ts: number }
   | { type: 'error'; message: string };
 

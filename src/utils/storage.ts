@@ -5,14 +5,16 @@ const STORAGE_KEY = 'sector_cero_progress_v2';
 
 export const DEFAULT_HUD_LAYOUT: CustomHudLayout = {
   joystick: { xPct: 14, yPct: 78, scale: 1.0 },
-  sprint: { xPct: 28, yPct: 70, scale: 1.0 },
-  skill: { xPct: 29, yPct: 86, scale: 1.0 },
+  sprint: { xPct: 28, yPct: 68, scale: 1.0 },
+  skill: { xPct: 29, yPct: 84, scale: 1.0 },
+  grenade: { xPct: 64, yPct: 68, scale: 1.0 },
+  streak: { xPct: 39, yPct: 76, scale: 1.0 },
   weapons: { xPct: 50, yPct: 90, scale: 1.0 },
-  reload: { xPct: 73, yPct: 68, scale: 1.0 },
+  reload: { xPct: 74, yPct: 66, scale: 1.0 },
   crouch: { xPct: 66, yPct: 82, scale: 1.0 },
   jump: { xPct: 76, yPct: 82, scale: 1.0 },
-  ads: { xPct: 86, yPct: 58, scale: 1.0 },
-  fire: { xPct: 88, yPct: 78, scale: 1.0 },
+  ads: { xPct: 87, yPct: 56, scale: 1.0 },
+  fire: { xPct: 88, yPct: 77, scale: 1.0 },
 };
 
 export function xpRequiredForLevel(level: number): number {

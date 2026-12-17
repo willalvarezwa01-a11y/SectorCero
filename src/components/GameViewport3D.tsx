@@ -2,6 +2,13 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as THREE from 'three';
 import { computeWeaponStats, WEAPONS } from '../data/weapons';
 import { audioSynth } from '../engine/audioSynth';
+import {
+  animateEnemyDeath,
+  applyWeaponViewmodelMotion,
+  DeathStyle,
+  DebrisSystem,
+  DestructibleProp,
+} from '../engine/combatFx';
 import { buildEnemy3D, BuiltEnemy } from '../engine/enemyBuilder';
 import { BarrelInstance, buildLevel3D, BuiltLevel } from '../engine/levelBuilder';
 import { createProceduralTextures, ProceduralTextureCache } from '../engine/proceduralTextures';
@@ -61,6 +68,11 @@ interface ActiveEnemy {
   armorFactor: number;
   alive: boolean;
   deathProgress: number;
+  deathStyle: DeathStyle;
+  deathDirX: number;
+  deathDirZ: number;
+  coverBroken: boolean;
+  strafePhase: number;
   spawnDelay: number;
   spawned: boolean;
   peekState: 'cover' | 'peeking' | 'telegraph';
@@ -193,6 +205,7 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
     damageFlash: 0,
     hitMarkerType: 'none' as 'none' | 'normal' | 'headshot' | 'kill',
     hitMarkerTimer: 0,
+    inspectTimer: 0,
     finished: false,
     nextDmgId: 1,
   });
@@ -287,7 +300,7 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
       BASE_FOV,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.04,
-      540
+      680
     );
     scene.add(camera);
 
@@ -297,6 +310,7 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
 
     const builtLevel: BuiltLevel = buildLevel3D(mission, scene, textures, !isSoftwareGl);
     scene.add(builtLevel.root);
+    const debrisSystem = new DebrisSystem();
 
     // Atmospheric Dust / Ember Motes
     const moteCount = 160;
@@ -478,6 +492,11 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
               : 1.0,
           alive: true,
           deathProgress: 0,
+          deathStyle: 'backward',
+          deathDirX: 0,
+          deathDirZ: -1,
+          coverBroken: false,
+          strafePhase: Math.random() * Math.PI * 2,
           spawnDelay: def.spawnDelay ?? 0.2,
           spawned: false,
           peekState: 'cover',
@@ -586,6 +605,44 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
       }
     };
 
+    const damageDestructibleProp = (
+      prop: DestructibleProp,
+      dmg: number,
+      hitPoint?: THREE.Vector3
+    ) => {
+      if (prop.destroyed) return;
+      prop.hp = Math.max(0, prop.hp - dmg);
+      const hpRatio = prop.hp / Math.max(1, prop.maxHp);
+      for (let i = 0; i < prop.materials.length; i++) {
+        const m = prop.materials[i];
+        const baseHex = prop.baseColors[i] ?? 0xffffff;
+        m.color.setHex(baseHex).multiplyScalar(0.55 + hpRatio * 0.45);
+      }
+      debrisSystem.spawn(scene, hitPoint ?? prop.center, prop.kind, prop.hp <= 0 ? 18 : 4);
+
+      if (prop.hp <= 0) {
+        prop.destroyed = true;
+        prop.mesh.visible = false;
+        const idx = builtLevel.shootableWorldMeshes.indexOf(prop.mesh);
+        if (idx !== -1) builtLevel.shootableWorldMeshes.splice(idx, 1);
+        audioSynth.playDestruction(prop.kind);
+        s.score += 45;
+
+        if (prop.coverId) {
+          const exposed = activeEnemies.find((e) => e.id === prop.coverId);
+          if (exposed && exposed.alive) {
+            exposed.coverBroken = true;
+            if (exposed.peekState === 'cover') {
+              exposed.peekState = 'peeking';
+              exposed.stateTimer = 0.25;
+            }
+            s.alertMessage = 'COBERTURA ENEMIGA DESTRUIDA';
+            s.alertTimer = 1.6;
+          }
+        }
+      }
+    };
+
     const detonateBarrel = (barrel: BarrelInstance) => {
       if (barrel.exploded) return;
       barrel.exploded = true;
@@ -609,12 +666,28 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
         const dist = enemy.rig.root.position.distanceTo(barrel.position);
         if (dist < 6.5) {
           const dmg = Math.round(160 * (1 - dist / 7.5));
-          damageEnemy(enemy, dmg, false, enemy.rig.root.position.clone().setY(1.2));
+          damageEnemy(enemy, dmg, false, enemy.rig.root.position.clone().setY(1.2), 'explosion', barrel.position);
+        }
+      }
+
+      // Splash damage to nearby destructible cover/crates
+      for (const prop of builtLevel.destructibles.values()) {
+        if (prop.destroyed) continue;
+        const dist = prop.center.distanceTo(barrel.position);
+        if (dist < 6.5) {
+          damageDestructibleProp(prop, Math.round(140 * (1 - dist / 7.5)), prop.center);
         }
       }
     };
 
-    const damageEnemy = (enemy: ActiveEnemy, amount: number, isHeadshot: boolean, worldHitPos: THREE.Vector3) => {
+    const damageEnemy = (
+      enemy: ActiveEnemy,
+      amount: number,
+      isHeadshot: boolean,
+      worldHitPos: THREE.Vector3,
+      forcedStyle?: DeathStyle,
+      hitOrigin?: THREE.Vector3
+    ) => {
       if (!enemy.alive) return;
       enemy.hp = Math.max(0, enemy.hp - amount);
       enemy.hitFlashTimer = 0.09;
@@ -642,6 +715,17 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
 
       if (enemy.hp <= 0) {
         enemy.alive = false;
+        enemy.deathProgress = 0;
+        const origin = hitOrigin ?? camera.position;
+        _dir.subVectors(enemy.rig.root.position, origin).setY(0);
+        if (_dir.lengthSq() > 0.001) {
+          _dir.normalize();
+          enemy.deathDirX = _dir.x;
+          enemy.deathDirZ = _dir.z;
+        }
+        enemy.deathStyle =
+          forcedStyle ??
+          (isHeadshot ? 'headshot_spin' : Math.random() < 0.3 ? 'forward' : 'backward');
         if (enemy.rig.laserBeam) enemy.rig.laserBeam.visible = false;
         s.kills += 1;
         s.combo += 1;
@@ -776,12 +860,17 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
               const dist = e.rig.root.position.distanceTo(hit.point);
               if (dist <= blastR) {
                 const splashDmg = Math.round(stats.damage * (1 - (dist / (blastR * 1.15)) * 0.55));
-                damageEnemy(e, Math.max(40, splashDmg), false, e.rig.root.position.clone().setY(1.2));
+                damageEnemy(e, Math.max(40, splashDmg), false, e.rig.root.position.clone().setY(1.2), 'explosion', hit.point);
               }
             }
             for (const barrel of builtLevel.barrels.values()) {
               if (!barrel.exploded && barrel.position.distanceTo(hit.point) <= blastR) {
                 detonateBarrel(barrel);
+              }
+            }
+            for (const prop of builtLevel.destructibles.values()) {
+              if (!prop.destroyed && prop.center.distanceTo(hit.point) <= blastR) {
+                damageDestructibleProp(prop, Math.round(stats.damage * 0.8), hit.point);
               }
             }
           } else {
@@ -804,6 +893,14 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
               if (barrel && !barrel.exploded) {
                 registeredHitThisShot = true;
                 detonateBarrel(barrel);
+              }
+            } else if (uData && uData.propId) {
+              const prop = builtLevel.destructibles.get(uData.propId);
+              if (prop && !prop.destroyed) {
+                registeredHitThisShot = true;
+                damageDestructibleProp(prop, stats.damage, hit.point);
+                s.hitMarkerType = 'normal';
+                s.hitMarkerTimer = 0.08;
               }
             } else {
               spawnSparks(hit.point, 3, false);
@@ -854,6 +951,9 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
           s.isAds = false;
           mountWeapon('secondary');
         }
+      } else if (e.code === 'KeyI' && !s.isReloading && !s.isMoving && !s.isCovering) {
+        s.inspectTimer = 1.4;
+        s.isAds = false;
       }
     };
 
@@ -919,8 +1019,12 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
           s.armor = Math.min(s.maxArmor, s.armor + dt * 14);
         }
 
-        // Reload logic
+        // Reload & Inspect logic
+        if (s.inspectTimer > 0) {
+          s.inspectTimer = Math.max(0, s.inspectTimer - dt);
+        }
         if (s.isReloading) {
+          s.inspectTimer = 0;
           s.reloadTimer -= dt;
           if (s.reloadTimer <= 0) {
             s.isReloading = false;
@@ -1054,41 +1158,30 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
           camera.updateProjectionMatrix();
         }
 
-        // Update First-Person Weapon Viewmodel Pose
+        // Update First-Person Weapon Viewmodel Pose (CoD-style 3-stage reload + inspect + sprint cant)
         if (activeWeaponMesh) {
-          const isPistol = cur.id === 'glock19';
-          const hipX = isPistol ? 0.16 : 0.21;
-          const hipY = isPistol ? -0.17 : -0.2;
-          const hipZ = isPistol ? -0.34 : -0.4;
-
-          const adsX = -activeWeaponMesh.opticCenterLocal.x;
-          const adsY = -activeWeaponMesh.opticCenterLocal.y;
-          const adsZ = isPistol ? -0.28 : -0.33;
-
-          const swayX = Math.cos(elapsed * 1.4) * (s.isAds ? 0.0008 : 0.003);
-          const swayY = Math.sin(elapsed * 2.2) * (s.isAds ? 0.0008 : 0.003);
-
-          const sprintDrop = s.isMoving ? -0.11 : 0;
-          const reloadDrop = s.isReloading ? Math.sin((s.reloadTimer / stats.reloadTimeSec) * Math.PI) * -0.14 : 0;
-          const coverDrop = s.coverAmount * -0.16;
-
-          activeWeaponMesh.root.position.set(
-            THREE.MathUtils.lerp(hipX, adsX, s.adsAmount) + swayX,
-            THREE.MathUtils.lerp(hipY, adsY, s.adsAmount) + swayY + sprintDrop + reloadDrop + coverDrop,
-            THREE.MathUtils.lerp(hipZ, adsZ, s.adsAmount) + s.gunKickZ
-          );
-
-          activeWeaponMesh.root.rotation.set(
-            s.recoilPitch * 0.6 + (s.isMoving ? -0.28 : 0) + (s.isReloading ? -0.35 : 0),
-            s.isMoving ? 0.48 : 0,
-            s.isMoving ? 0.24 : 0
-          );
-
-          // Bolt/Slide blowback & magazine drop during reload
-          activeWeaponMesh.boltGroup.position.z = s.boltKick * 0.045;
-          activeWeaponMesh.magGroup.position.y = s.isReloading
-            ? Math.sin((s.reloadTimer / stats.reloadTimeSec) * Math.PI) * -0.24
+          const reloadProg = s.isReloading
+            ? THREE.MathUtils.clamp(1 - s.reloadTimer / Math.max(0.1, stats.reloadTimeSec), 0, 1)
             : 0;
+          const inspectProg = s.inspectTimer > 0 ? 1 - s.inspectTimer / 1.4 : 0;
+
+          applyWeaponViewmodelMotion(activeWeaponMesh, {
+            isPistol: cur.id === 'glock19',
+            adsAmount: s.adsAmount,
+            isMoving: s.isMoving,
+            isSprinting: s.isMoving,
+            isSliding: false,
+            isCovering: s.isCovering,
+            coverAmount: s.coverAmount,
+            isReloading: s.isReloading,
+            reloadProgress: reloadProg,
+            inspectProgress: inspectProg,
+            gunKickZ: s.gunKickZ,
+            boltKick: s.boltKick,
+            recoilPitch: s.recoilPitch * 0.65,
+            elapsed,
+            swayScale: s.isMoving ? 1.15 : 0.65,
+          });
 
           // Muzzle flash light & star
           if (s.muzzleFlashLife > 0) {
@@ -1167,9 +1260,14 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
           if (!enemy.alive) {
             enemy.rig.muzzleFlash.visible = false;
             if (enemy.deathProgress < 1) {
-              enemy.deathProgress = Math.min(1, enemy.deathProgress + dt * 3.2);
-              enemy.rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(0, -Math.PI / 2, enemy.deathProgress);
-              enemy.rig.bodyPivot.position.y = THREE.MathUtils.lerp(0, 0.14, enemy.deathProgress);
+              enemy.deathProgress = Math.min(1, enemy.deathProgress + dt * 1.75);
+              animateEnemyDeath(
+                enemy.rig,
+                enemy.deathProgress,
+                enemy.deathStyle,
+                enemy.deathDirX,
+                enemy.deathDirZ
+              );
             }
             continue;
           }
@@ -1210,20 +1308,30 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
             enemy.rig.bossRotor.rotation.z += dt * (enemy.peekState === 'telegraph' ? 28 : 8);
           }
 
-          // AI Peek / Shoot State Machine
+          // AI Peek / Lateral Evade / Shoot State Machine (adapts if cover destroyed!)
+          const lateralWeave = enemy.coverBroken
+            ? Math.sin(elapsed * 2.1 + enemy.strafePhase) * 1.45
+            : Math.sin(elapsed * 1.1 + enemy.strafePhase) * 0.25;
           enemy.stateTimer -= dt;
           if (enemy.peekState === 'cover') {
             _v2.copy(enemy.basePos);
+            _v2.x += lateralWeave;
             enemy.rig.root.position.lerp(_v2, Math.min(1, dt * 6));
-            enemy.rig.bodyPivot.position.y = THREE.MathUtils.damp(enemy.rig.bodyPivot.position.y, -0.34, 8, dt);
+            enemy.rig.bodyPivot.position.y = THREE.MathUtils.damp(
+              enemy.rig.bodyPivot.position.y,
+              enemy.coverBroken ? 0 : -0.34,
+              8,
+              dt
+            );
             if (enemy.rig.laserBeam) enemy.rig.laserBeam.visible = false;
 
-            if (enemy.stateTimer <= 0) {
+            if (enemy.stateTimer <= 0 || enemy.coverBroken) {
               enemy.peekState = 'peeking';
               enemy.stateTimer = enemy.role === 'sniper' ? 0.65 : enemy.isBoss ? 0.55 : 0.85;
             }
           } else if (enemy.peekState === 'peeking') {
             _v2.copy(enemy.basePos).add(enemy.peekOffset);
+            _v2.x += lateralWeave;
             enemy.rig.root.position.lerp(_v2, Math.min(1, dt * 6));
             enemy.rig.bodyPivot.position.y = THREE.MathUtils.damp(enemy.rig.bodyPivot.position.y, 0, 10, dt);
 
@@ -1243,6 +1351,7 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
             }
           } else if (enemy.peekState === 'telegraph') {
             _v2.copy(enemy.basePos).add(enemy.peekOffset);
+            _v2.x += lateralWeave;
             enemy.rig.root.position.lerp(_v2, Math.min(1, dt * 6));
             enemy.rig.bodyPivot.position.y = THREE.MathUtils.damp(enemy.rig.bodyPivot.position.y, 0, 10, dt);
 
@@ -1355,7 +1464,8 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
           }
         }
 
-        // Update Explosions
+        // Update Debris & Explosions
+        debrisSystem.update(scene, dt);
         for (let i = explosions.length - 1; i >= 0; i--) {
           const ex = explosions[i];
           ex.life -= dt;
@@ -1445,6 +1555,7 @@ export const GameViewport3D = forwardRef<GameEngineHandle, GameViewport3DProps>(
         e.rig.dispose();
       });
       activeWeaponMesh?.dispose();
+      debrisSystem.dispose(scene);
       builtLevel.dispose();
       moteGeo.dispose();
       moteMat.dispose();

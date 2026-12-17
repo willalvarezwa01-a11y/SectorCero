@@ -6,6 +6,19 @@ Videojuego 3D desarrollado con React, TypeScript, Vite y Three.js.
 **Estudio / marca:** CodeMaster  
 **Paquete Android:** `com.codemaster.sectorcero`
 
+## Servidor Multijugador Online desde GitHub
+
+GitHub aloja el código y genera el APK mediante Actions, pero no ejecuta servidores WebSocket 24/7 directamente. Para tener tu servidor multijugador (`server.ts`, HTTP + WebSocket `/ws`) encendido en línea desde tu repositorio de GitHub:
+
+### Opción A: Render (desde GitHub con `render.yaml`)
+1. Sube este proyecto a tu repositorio en GitHub.
+2. En [Render](https://render.com) elige **New → Blueprint** (o **Web Service**) y conecta tu repo de GitHub.
+3. Render detectará `render.yaml` automáticamente (compila con `npm run build` e inicia `server.ts` en producción con `/api/health`).
+4. Copia la URL pública que te dé Render (ejemplo: `https://tu-servidor.onrender.com`) y pégala en el juego dentro de **Multijugador / Sala Online → Servidor** si quieres usar tu servidor propio.
+
+### Opción B: Railway / Fly.io / Cloud Run (con `Dockerfile`)
+- Conecta tu repositorio de GitHub en Railway, Koyeb o Fly.io; el archivo `Dockerfile` (Node 22) compila el cliente y levanta Express + WebSockets en el puerto `3000` (`PORT`).
+
 ## Generar el APK desde GitHub
 
 1. Crea un repositorio nuevo en GitHub.
@@ -14,21 +27,20 @@ Videojuego 3D desarrollado con React, TypeScript, Vite y Three.js.
 4. Selecciona **Compilar APK Android - Sector Cero**.
 5. Pulsa **Run workflow**. También se ejecuta al hacer push a `main` o `master`.
 6. Cuando termine correctamente, abre la ejecución y descarga el artefacto **Sector-Cero-APK**.
-7. Descomprime el artefacto y encontrarás `app-debug.apk`.
+7. Descomprime el artefacto y encontrarás `app-release.apk`.
 
-El APK de depuración queda firmado con la clave de depuración que genera Android Gradle. Es apto para pruebas e instalación directa, pero no es una firma privada de publicación. Para distribuir una versión estable o publicar en Google Play, crea y protege tu propia clave de firma de lanzamiento; nunca la subas al repositorio.
+El APK queda firmado automáticamente con una clave de lanzamiento generada en el flujo de trabajo para instalación directa. Para publicar en Google Play, protege tu propia clave privada y nunca la subas al repositorio.
 
 ## Compilación local
 
 Requiere Node.js 22, Java 21 y Android SDK:
 
 ```bash
-npm install
+npm install --legacy-peer-deps
 npm run build
-npx cap add android
 npx cap sync android
 cd android
-./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 
 ## Recursos gráficos
